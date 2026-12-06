@@ -99,11 +99,11 @@ function renderAvatarInto(el) {
 function updateDockIdentity() {
   const dname = state.displayName || 'Aghisna';
   renderAvatarInto(document.getElementById('dock-trigger-avatar'));
-  renderAvatarInto(document.getElementById('dock-menu-avatar'));
   renderAvatarInto(document.getElementById('settings-avatar-preview'));
-  document.getElementById('dock-trigger-name').textContent = dname;
-  document.getElementById('dock-display-name').textContent = dname;
-  document.getElementById('clock-user-name').textContent = dname;
+  const trigName = document.getElementById('dock-trigger-name');
+  if (trigName) trigName.textContent = dname;
+  const clockName = document.getElementById('clock-user-name');
+  if (clockName) clockName.textContent = dname;
   const setNameInp = document.getElementById('set-display-name');
   if (setNameInp) setNameInp.value = dname;
 }
@@ -508,7 +508,6 @@ function openStorageManagerModal(initialTab = 'storage') {
                 <button type="button" class="subtab ${activeTab === 'storage' ? 'active' : ''}" data-sm-tab="storage">${escapeHtml(t('storage_tab_storage'))}</button>
                 <button type="button" class="subtab ${activeTab === 'drive' ? 'active' : ''}" data-sm-tab="drive">${escapeHtml(t('storage_tab_drive'))}</button>
               </div>
-              <button type="button" id="btn-sm-add-storage" class="btn btn-sm btn-glass">${escapeHtml(t('storage_add_custom'))}</button>
             </div>
             ${formatFormHtml}
             <div class="sm-list">${activeTab === 'storage' ? storageCardsHtml : driveCardsHtml}</div>
@@ -519,19 +518,6 @@ function openStorageManagerModal(initialTab = 'storage') {
               activeTab = tabBtn.dataset.smTab;
               renderManager();
             });
-          });
-
-          root.querySelector('#btn-sm-add-storage')?.addEventListener('click', async () => {
-            const p = prompt(t('storage_add_prompt'), '');
-            if (!p || !p.trim()) return;
-            try {
-              await apiFetch('/api/files/roots', { method: 'POST', body: { path: p.trim(), name: '' } });
-              toast(t('toast_saved'));
-              await refreshSystemOverview();
-              renderManager();
-            } catch (err) {
-              toast(err.message, 'error');
-            }
           });
 
           root.querySelectorAll('[data-sm-mount]').forEach((btn) => {

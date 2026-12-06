@@ -1142,8 +1142,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
 
 /* Modal & Logs */
 .modal-backdrop {
-  position: fixed; inset: 0; z-index: 90; background: rgba(2, 6, 23, 0.64);
-  backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center; padding: 16px;
+  position: fixed; inset: 0; z-index: 90; background: rgba(2, 6, 23, 0.22);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
   animation: fadeBackdrop 0.16s ease;
 }
 @keyframes fadeBackdrop {
@@ -1151,7 +1151,8 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
   to { opacity: 1; }
 }
 .modal-dialog {
-  width: 100%; max-width: 660px; max-height: 90vh; display: flex; flex-direction: column; background: var(--glass-bg-strong);
+  width: 100%; max-width: 660px; max-height: 90vh; display: flex; flex-direction: column;
+  background: var(--glass-bg);
   animation: smoothModalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 @keyframes smoothModalIn {

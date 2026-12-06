@@ -249,6 +249,10 @@ def list_unmounted_partitions() -> list[dict[str, Any]]:
             except (TypeError, ValueError):
                 size_bytes = 0
 
+            # Skip 1 KB MBR extended container partitions with no filesystem
+            if size_bytes < 1024 * 1024 and not fstype and not mp:
+                continue
+
             display_name = label or model or Path(dev_path).name
             results.append(
                 {
@@ -480,6 +484,10 @@ def list_physical_drives() -> list[dict[str, Any]]:
                 size_bytes = int(node.get("size") or 0)
             except (TypeError, ValueError):
                 size_bytes = 0
+
+            # Skip 1 KB MBR extended container partitions with no filesystem
+            if size_bytes < 1024 * 1024 and not fstype and not mp:
+                continue
 
             is_os = mp == "/" or mp.startswith(("/boot", "/usr", "/var", "/home"))
             drives.append(
