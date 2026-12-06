@@ -1,6 +1,6 @@
 import { apiFetch, closeModal, escapeHtml, formatBytes, formatUptime, openModal, toast } from './api.js';
 import { applyDomTranslations, getLang, setLang, t } from './i18n.js';
-import { initFileManagerEvents, loadFileManager } from './filemanager.js';
+import { initFileManagerEvents, loadFileManager, prefetchFileManager } from './filemanager.js';
 import {
   initDockerEvents,
   loadDockerView,
@@ -76,6 +76,7 @@ async function checkAuthAndStart() {
     await loadSettings(true);
     startClock();
     await Promise.all([refreshSystemOverview(), refreshWeather(), loadDockerView(), loadSmbView(), checkSystemUpdateSilent()]);
+    prefetchFileManager();
 
     if (telemetryTimer) clearInterval(telemetryTimer);
     telemetryTimer = setInterval(() => {

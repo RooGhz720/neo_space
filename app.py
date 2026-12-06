@@ -330,12 +330,15 @@ def create_app() -> Flask:
     @auth.require_auth
     def api_files_roots():
         cfg = load_config()
+        all_roots = filemanager.get_allowed_roots()
+        user_folders = [r for r in all_roots if r.get("kind") == "user"] or filemanager.ensure_user_folders()
+        ext_roots = [r for r in all_roots if r.get("kind") == "external"]
         return jsonify(
             {
                 "ok": True,
-                "user_folders": filemanager.ensure_user_folders(),
-                "roots": filemanager.get_detachable_storage_roots(),
-                "all_roots": filemanager.get_allowed_roots(),
+                "user_folders": user_folders,
+                "roots": ext_roots,
+                "all_roots": all_roots,
                 "starred": cfg.get("starred_paths", []),
                 "clouds": cloud.list_cloud_remotes(),
                 "disks": system.list_storage_disks(),

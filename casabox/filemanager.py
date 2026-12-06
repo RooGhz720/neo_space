@@ -52,17 +52,19 @@ USER_SUBFOLDERS = ("Documents", "Downloads", "Gallery", "Media")
 def ensure_user_folders() -> list[dict[str, Any]]:
     """Ensure safe default user folders exist inside DEFAULT_STORAGE_DIR and return them."""
     DEFAULT_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    root_resolved = DEFAULT_STORAGE_DIR.resolve()
+    shared_usage = _safe_usage(root_resolved)
     folders: list[dict[str, Any]] = [
         {
             "id": "user-root",
             "key": "root",
             "name": "Root",
-            "path": str(DEFAULT_STORAGE_DIR.resolve()),
-            **_safe_usage(DEFAULT_STORAGE_DIR),
+            "path": str(root_resolved),
+            **shared_usage,
         }
     ]
     for sub in USER_SUBFOLDERS:
-        sub_path = (DEFAULT_STORAGE_DIR / sub).resolve()
+        sub_path = (root_resolved / sub).resolve()
         sub_path.mkdir(parents=True, exist_ok=True)
         folders.append(
             {
@@ -70,7 +72,7 @@ def ensure_user_folders() -> list[dict[str, Any]]:
                 "key": sub.lower(),
                 "name": sub,
                 "path": str(sub_path),
-                **_safe_usage(sub_path),
+                **shared_usage,
             }
         )
     return folders
@@ -220,68 +222,108 @@ def _safe_usage(path: Path) -> dict[str, int]:
         return {"total": 0, "used": 0, "free": 0}
 
 
-def resolve_safe_path(target_path: str | None) -> Path:
-    """Resolve target_path and verify it resides inside an allowed root."""
+def resolve_safe_path_with_roots(target_path: str | None) -> tuple[Path, list[dict[str, Any]]]:
+    """Resolve target_path and return both the resolved Path and allowed roots."""
     roots = get_allowed_roots()
     root_paths = [Path(r["path"]).resolve() for r in roots]
 
     if not target_path:
-        return root_paths[0]
+        return root_paths[0], roots
 
     candidate = Path(target_path).expanduser().resolve()
     for root in root_paths:
         if candidate == root or root in candidate.parents:
-            return candidate
+            return candidate, roots
     raise PermissionError("Akses path di luar direktori penyimpanan yang diizinkan.")
 
 
-def _classify_extension(path: Path) -> str:
-    if path.is_dir():
-        return "folder"
-    ext = path.suffix.lower()
+def resolve_safe_path(target_path: str | None) -> Path:
+    """Resolve target_path and verify it resides inside an allowed root."""
+    resolved, _ = resolve_safe_path_with_roots(target_path)
+    return resolved
+
+
+def _classify_name_or_ext(name: str, is_dir: bool) -> tuple[str, str]:
+    if is_dir:
+        return "", "folder"
+    dot_idx = name.rfind(".")
+    ext = name[dot_idx:].lower() if dot_idx > 0 else ""
     if ext in IMAGE_EXTENSIONS:
-        return "image"
+        return ext, "image"
     if ext in VIDEO_EXTENSIONS:
-        return "video"
+        return ext, "video"
     if ext in AUDIO_EXTENSIONS:
-        return "audio"
+        return ext, "audio"
     if ext == ".pdf":
-        return "pdf"
+        return ext, "pdf"
     if ext in ARCHIVE_EXTENSIONS:
-        return "archive"
-    if ext in TEXT_EXTENSIONS or path.name.lower() in {"dockerfile", "makefile"}:
-        return "text"
-    return "other"
+        return ext, "archive"
+    if ext in TEXT_EXTENSIONS or name.lower() in {"dockerfile", "makefile"}:
+        return ext, "text"
+    return ext, "other"
 
 
-def _entry_metadata(entry: Path) -> dict[str, Any]:
+def _classify_extension(path: Path) -> str:
+    _, cat = _classify_name_or_ext(path.name, path.is_dir())
+    return cat
+
+
+def _dirent_metadata(dirent: os.DirEntry[str]) -> dict[str, Any]:
+    """Fast directory entry metadata using os.DirEntry cached d_type and single stat()."""
     try:
-        st = entry.stat()
-        size = 0 if entry.is_dir() else st.st_size
+        is_dir = dirent.is_dir(follow_symlinks=True)
+    except OSError:
+        is_dir = False
+    try:
+        st = dirent.stat(follow_symlinks=True)
+        size = 0 if is_dir else st.st_size
         mtime = int(st.st_mtime)
     except OSError:
         size = 0
         mtime = 0
+    ext, category = _classify_name_or_ext(dirent.name, is_dir)
+    mime = "inode/directory" if is_dir else (mimetypes.guess_type(dirent.name)[0] or "application/octet-stream")
+    return {
+        "name": dirent.name,
+        "path": dirent.path,
+        "is_dir": is_dir,
+        "size": size,
+        "mtime": mtime,
+        "ext": ext,
+        "category": category,
+        "mime": mime,
+    }
+
+
+def _entry_metadata(entry: Path) -> dict[str, Any]:
+    is_dir = entry.is_dir()
+    try:
+        st = entry.stat()
+        size = 0 if is_dir else st.st_size
+        mtime = int(st.st_mtime)
+    except OSError:
+        size = 0
+        mtime = 0
+    ext, category = _classify_name_or_ext(entry.name, is_dir)
     mime, _ = mimetypes.guess_type(entry.name)
     return {
         "name": entry.name,
         "path": str(entry),
-        "is_dir": entry.is_dir(),
+        "is_dir": is_dir,
         "size": size,
         "mtime": mtime,
-        "ext": entry.suffix.lower(),
-        "category": _classify_extension(entry),
+        "ext": ext,
+        "category": category,
         "mime": mime or "application/octet-stream",
     }
 
 
 def list_directory(target_path: str | None) -> dict[str, Any]:
     """List directory contents and CasaOS-style breadcrumbs (Root > ... or Device > ...)."""
-    resolved = resolve_safe_path(target_path)
+    resolved, roots = resolve_safe_path_with_roots(target_path)
     if not resolved.exists() or not resolved.is_dir():
         raise FileNotFoundError("Direktori tidak ditemukan.")
 
-    roots = get_allowed_roots()
     # Prefer the shallowest matching root (so Documents inside Root yields Root > Documents)
     matched_root = None
     best_depth = None
@@ -307,7 +349,7 @@ def list_directory(target_path: str | None) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     with os.scandir(resolved) as it:
         for dirent in it:
-            items.append(_entry_metadata(Path(dirent.path)))
+            items.append(_dirent_metadata(dirent))
 
     items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
     return {

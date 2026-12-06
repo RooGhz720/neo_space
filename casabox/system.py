@@ -24,6 +24,9 @@ _NET_LOCK_STATE: dict[str, float] = {
     "down_bps": 0.0,
 }
 
+_LSBLK_CACHE: dict[str, Any] = {"ts": 0.0, "devices": []}
+_LSBLK_CACHE_TTL = 2.0
+
 _WEATHER_CACHE: dict[str, Any] = {
     "ts": 0.0,
     "city": "",
@@ -147,10 +150,17 @@ SUPPORTED_USB_FS = {
 }
 
 
+def _invalidate_lsblk_cache() -> None:
+    _LSBLK_CACHE["ts"] = 0.0
+
+
 def _lsblk_raw_devices() -> list[dict[str, Any]]:
-    """Query block devices via lsblk -J on Linux."""
+    """Query block devices via lsblk -J on Linux (short 2s cache to keep navigation snappy)."""
     if os.name == "nt" or not shutil.which("lsblk"):
         return []
+    now = time.monotonic()
+    if (now - float(_LSBLK_CACHE["ts"])) < _LSBLK_CACHE_TTL:
+        return list(_LSBLK_CACHE["devices"])
     try:
         res = subprocess.run(
             ["lsblk", "-J", "-b", "-o", "NAME,KNAME,PATH,SIZE,TYPE,MOUNTPOINT,FSTYPE,LABEL,MODEL,TRAN,RM,UUID"],
@@ -162,7 +172,10 @@ def _lsblk_raw_devices() -> list[dict[str, Any]]:
         if res.returncode != 0 or not res.stdout.strip():
             return []
         data = json.loads(res.stdout)
-        return data.get("blockdevices", []) or []
+        devices = data.get("blockdevices", []) or []
+        _LSBLK_CACHE["ts"] = now
+        _LSBLK_CACHE["devices"] = devices
+        return list(devices)
     except Exception:
         return []
 
@@ -309,6 +322,7 @@ def mount_partition(device_path: str) -> dict[str, Any]:
     for cmd in attempts:
         res = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if res.returncode == 0:
+            _invalidate_lsblk_cache()
             return {"device": target_dev, "mountpoint": str(mountpoint), "fstype": fs, "name": part["name"]}
         last_err = (res.stderr or res.stdout or "").strip()
 
@@ -342,6 +356,7 @@ def unmount_partition(mountpoint: str) -> dict[str, Any]:
             p.rmdir()
     except OSError:
         pass
+    _invalidate_lsblk_cache()
     return {"mountpoint": mp_str, "unmounted": True}
 
 

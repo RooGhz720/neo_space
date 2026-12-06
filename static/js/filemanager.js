@@ -23,6 +23,10 @@ const fmState = {
   selected: new Set(),
   openMenuPath: null,
   mode: 'files', // 'files' | 'smb' | 'cloud'
+  dirCache: new Map(),
+  navSeq: 0,
+  lastSidebarSig: '',
+  lastItemsSig: '',
 };
 
 function renderItemVisual(item) {
@@ -36,32 +40,80 @@ function renderItemVisual(item) {
   return `<div class="zfile-doc-badge cat-${escapeHtml(item.category)}">${escapeHtml(label)}</div>`;
 }
 
-export async function loadFileManager(targetPath = null, subMode = 'files') {
+function hydrateRootsResponse(rootsRes, smbRes) {
+  fmState.userFolders = rootsRes.user_folders || [];
+  fmState.roots = rootsRes.roots || [];
+  fmState.unmounted = rootsRes.unmounted_disks || [];
+  fmState.allRoots = rootsRes.all_roots || [];
+  fmState.starred = rootsRes.starred || [];
+  fmState.clouds = rootsRes.clouds || [];
+  fmState.smbShares = smbRes?.shares || [];
+}
+
+export async function prefetchFileManager() {
   try {
-    const [rootsRes, smbRes] = await Promise.all([
+    const [rootsRes, smbRes, listRes] = await Promise.all([
       apiFetch('/api/files/roots'),
       apiFetch('/api/smb/shares'),
+      apiFetch('/api/files/list'),
     ]);
-    fmState.userFolders = rootsRes.user_folders || [];
-    fmState.roots = rootsRes.roots || [];
-    fmState.unmounted = rootsRes.unmounted_disks || [];
-    fmState.allRoots = rootsRes.all_roots || [];
-    fmState.starred = rootsRes.starred || [];
-    fmState.clouds = rootsRes.clouds || [];
-    fmState.smbShares = smbRes.shares || [];
+    hydrateRootsResponse(rootsRes, smbRes);
+    if (listRes?.path) {
+      fmState.dirCache.set(listRes.path, listRes);
+      if (!fmState.currentPath && fmState.mode === 'files') {
+        applyDirectoryResponse(listRes);
+      }
+    }
+    renderSidebar();
+  } catch {
+    // non-fatal background warm-up
+  }
+}
 
+export async function loadFileManager(targetPath = null, subMode = 'files') {
+  try {
     if (subMode === 'smb') {
+      const [rootsRes, smbRes] = await Promise.all([
+        apiFetch('/api/files/roots'),
+        apiFetch('/api/smb/shares'),
+      ]);
+      hydrateRootsResponse(rootsRes, smbRes);
       await showSmbMode();
       return;
     }
 
-    const pathToLoad =
+    const immediatePath =
       targetPath ||
       fmState.currentPath ||
       fmState.userFolders[0]?.path ||
       fmState.roots[0]?.path ||
       '';
-    await navigateTo(pathToLoad, false);
+
+    // Show cached directory & sidebar on Frame 1 with 0 network wait!
+    if (immediatePath && fmState.dirCache.has(immediatePath)) {
+      fmState.mode = 'files';
+      document.getElementById('fm-smb-panel').classList.add('hidden');
+      document.getElementById('fm-items-container').classList.remove('hidden');
+      document.getElementById('fm-file-actions-bar').classList.remove('hidden');
+      applyDirectoryResponse(fmState.dirCache.get(immediatePath));
+    } else if (fmState.userFolders.length) {
+      renderSidebar();
+    }
+
+    const q = immediatePath ? `?path=${encodeURIComponent(immediatePath)}` : '';
+    const seq = ++fmState.navSeq;
+    const [rootsRes, smbRes, listRes] = await Promise.all([
+      apiFetch('/api/files/roots'),
+      apiFetch('/api/smb/shares'),
+      apiFetch(`/api/files/list${q}`),
+    ]);
+    hydrateRootsResponse(rootsRes, smbRes);
+    if (seq === fmState.navSeq && fmState.mode === 'files' && listRes?.path) {
+      fmState.dirCache.set(listRes.path, listRes);
+      applyDirectoryResponse(listRes);
+    } else {
+      renderSidebar();
+    }
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -73,13 +125,8 @@ async function refreshSidebarData() {
       apiFetch('/api/files/roots'),
       apiFetch('/api/smb/shares'),
     ]);
-    fmState.userFolders = rootsRes.user_folders || [];
-    fmState.roots = rootsRes.roots || [];
-    fmState.unmounted = rootsRes.unmounted_disks || [];
-    fmState.allRoots = rootsRes.all_roots || [];
-    fmState.starred = rootsRes.starred || [];
-    fmState.clouds = rootsRes.clouds || [];
-    fmState.smbShares = smbRes.shares || [];
+    hydrateRootsResponse(rootsRes, smbRes);
+    fmState.lastSidebarSig = '';
     renderSidebar();
   } catch {
     // ignore transient error
@@ -166,7 +213,29 @@ function renderCloudItems() {
   });
 }
 
-async function navigateTo(path) {
+function applyDirectoryResponse(res, forceRender = false) {
+  fmState.currentPath = res.path;
+  fmState.breadcrumbs = res.breadcrumbs || [];
+  fmState.items = res.items || [];
+  fmState.usage = res.usage || { total: 0, used: 0, free: 0 };
+  fmState.selected.clear();
+  fmState.searchQuery = '';
+  document.getElementById('fm-search-input').value = '';
+
+  document.getElementById('fm-item-count').textContent = `${fmState.items.length} ${t('fm_items')}`;
+
+  const isStarred = fmState.starred.some((s) => s.path === fmState.currentPath);
+  document.getElementById('btn-fm-star-current').textContent = isStarred ? '★' : '☆';
+
+  renderSidebar();
+  renderBreadcrumbs();
+  renderCapacityBar();
+  renderSelectionBar();
+  renderItems(forceRender);
+}
+
+async function navigateTo(path, force = false) {
+  const seq = ++fmState.navSeq;
   try {
     fmState.mode = 'files';
     fmState.openMenuPath = null;
@@ -174,32 +243,60 @@ async function navigateTo(path) {
     document.getElementById('fm-items-container').classList.remove('hidden');
     document.getElementById('fm-file-actions-bar').classList.remove('hidden');
 
+    if (force) {
+      fmState.lastItemsSig = '';
+      if (path) fmState.dirCache.delete(path);
+    } else if (path && fmState.dirCache.has(path)) {
+      applyDirectoryResponse(fmState.dirCache.get(path));
+    } else if (path) {
+      // Optimistically update active sidebar item immediately while fetching
+      fmState.currentPath = path;
+      syncSidebarActive();
+    }
+
     const q = path ? `?path=${encodeURIComponent(path)}` : '';
     const res = await apiFetch(`/api/files/list${q}`);
-    fmState.currentPath = res.path;
-    fmState.breadcrumbs = res.breadcrumbs || [];
-    fmState.items = res.items || [];
-    fmState.usage = res.usage || { total: 0, used: 0, free: 0 };
-    fmState.selected.clear();
-    fmState.searchQuery = '';
-    document.getElementById('fm-search-input').value = '';
-
-    document.getElementById('fm-item-count').textContent = `${fmState.items.length} ${t('fm_items')}`;
-
-    const isStarred = fmState.starred.some((s) => s.path === fmState.currentPath);
-    document.getElementById('btn-fm-star-current').textContent = isStarred ? '★' : '☆';
-
-    renderSidebar();
-    renderBreadcrumbs();
-    renderCapacityBar();
-    renderSelectionBar();
-    renderItems();
+    fmState.dirCache.set(res.path, res);
+    if (seq !== fmState.navSeq || fmState.mode !== 'files') return;
+    applyDirectoryResponse(res, force);
   } catch (err) {
-    toast(err.message, 'error');
+    if (seq === fmState.navSeq) toast(err.message, 'error');
   }
 }
 
+function syncSidebarActive() {
+  document.querySelectorAll('#fm-user-folders-list [data-uf-path]').forEach((btn) => {
+    btn.classList.toggle('active', fmState.mode === 'files' && fmState.currentPath === btn.dataset.ufPath);
+  });
+  document.getElementById('btn-fm-shared-smb')?.classList.toggle('active', fmState.mode === 'smb');
+  document.querySelectorAll('#fm-starred-list [data-star-path]').forEach((btn) => {
+    btn.classList.toggle('active', fmState.mode === 'files' && fmState.currentPath === btn.dataset.starPath);
+  });
+  document.querySelectorAll('#fm-roots-list [data-root-path]').forEach((btn) => {
+    const p = btn.dataset.rootPath;
+    btn.classList.toggle('active', fmState.mode === 'files' && (fmState.currentPath === p || fmState.currentPath.startsWith(p)));
+  });
+  document.querySelectorAll('#fm-cloud-list [data-cloud-open]').forEach((btn) => {
+    btn.classList.toggle('active', fmState.mode === 'cloud' && fmState.currentCloudId === btn.dataset.cloudOpen);
+  });
+}
+
 function renderSidebar() {
+  const sig = [
+    getLang(),
+    fmState.userFolders.map((u) => `${u.key}:${u.path}`).join(','),
+    fmState.smbShares.map((s) => `${s.id}:${s.path}:${s.name}:${s.access_mode}`).join(','),
+    fmState.starred.map((s) => `${s.path}:${s.name}`).join(','),
+    fmState.roots.map((r) => `${r.path}:${r.free}:${r.name}`).join(','),
+    fmState.unmounted.map((u) => `${u.device}:${u.fstype}:${u.size}`).join(','),
+    fmState.clouds.map((c) => `${c.id}:${c.name}`).join(','),
+  ].join('|');
+
+  if (fmState.lastSidebarSig === sig) {
+    syncSidebarActive();
+    return;
+  }
+  fmState.lastSidebarSig = sig;
   const userFoldersEl = document.getElementById('fm-user-folders-list');
   if (userFoldersEl) {
     const ufIcons = { root: '🏠', documents: '📄', downloads: '⬇️', gallery: '🖼️', media: '🎬' };
@@ -475,7 +572,7 @@ function openFloatingFileMenu(btn, item) {
         try {
           await apiFetch('/api/files/extract', { method: 'POST', body: { path: item.path } });
           toast(t('toast_saved'));
-          navigateTo(fmState.currentPath, false);
+          navigateTo(fmState.currentPath, true);
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -484,8 +581,9 @@ function openFloatingFileMenu(btn, item) {
         try {
           await apiFetch('/api/files/delete', { method: 'POST', body: { paths: [item.path] } });
           toast(t('toast_deleted'));
+          fmState.dirCache.clear();
           await refreshSidebarData();
-          await navigateTo(fmState.currentPath, false);
+          await navigateTo(fmState.currentPath, true);
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -494,10 +592,28 @@ function openFloatingFileMenu(btn, item) {
   });
 }
 
-function renderItems() {
+function renderItems(forceRender = false) {
   const container = document.getElementById('fm-items-container');
   container.className = `zfiles-items ${fmState.viewMode === 'list' ? 'list-mode' : 'grid-mode'}`;
   const list = getFilteredSortedItems();
+  const itemsSig =
+    getLang() +
+    '|' +
+    fmState.currentPath +
+    '|' +
+    fmState.viewMode +
+    '|' +
+    fmState.sortBy +
+    '|' +
+    fmState.searchQuery +
+    '|' +
+    list.map((i) => `${i.path}:${i.size}:${i.mtime}`).join(',') +
+    '|sel:' +
+    Array.from(fmState.selected).join(',');
+  if (!forceRender && fmState.lastItemsSig === itemsSig) {
+    return;
+  }
+  fmState.lastItemsSig = itemsSig;
   const isActuallyEmptyDir = fmState.items.length === 0 && !fmState.searchQuery.trim();
 
   // Show create/import buttons ONLY in center when folder is empty, OR in topbar when non-empty
@@ -628,7 +744,7 @@ function openNewFolderModal() {
         await apiFetch('/api/files/mkdir', { method: 'POST', body: { path: fmState.currentPath, name: inp.value } });
         closeModal();
         toast(t('toast_created'));
-        navigateTo(fmState.currentPath, false);
+        navigateTo(fmState.currentPath, true);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -654,7 +770,7 @@ function openNewFileModal() {
         await apiFetch('/api/files/newfile', { method: 'POST', body: { path: fmState.currentPath, name: inp.value } });
         closeModal();
         toast(t('toast_created'));
-        navigateTo(fmState.currentPath, false);
+        navigateTo(fmState.currentPath, true);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -791,7 +907,7 @@ async function openPreviewOrEditor(item) {
             });
             toast(t('toast_saved'));
             closeModal();
-            navigateTo(fmState.currentPath, false);
+            navigateTo(fmState.currentPath, true);
           } catch (err) {
             toast(err.message, 'error');
           }
@@ -815,7 +931,7 @@ async function openPreviewOrEditor(item) {
         await apiFetch('/api/files/extract', { method: 'POST', body: { path: item.path } });
         closeModal();
         toast(t('toast_saved'));
-        navigateTo(fmState.currentPath, false);
+        navigateTo(fmState.currentPath, true);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -843,7 +959,7 @@ function promptRename(item) {
         closeModal();
         toast(t('toast_renamed'));
         await refreshSidebarData();
-        await navigateTo(fmState.currentPath, false);
+        await navigateTo(fmState.currentPath, true);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -882,7 +998,7 @@ function uploadFilesWithProgress(fileList) {
       const res = JSON.parse(xhr.responseText);
       if (xhr.status >= 400 || !res.ok) throw new Error(res.error || 'Upload failed');
       toast(`${res.items.length} ${t('toast_saved')}`);
-      navigateTo(fmState.currentPath, false);
+      navigateTo(fmState.currentPath, true);
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -924,8 +1040,11 @@ function promptCopyOrMove(move = false, explicitPaths = null) {
         });
         closeModal();
         toast(t('toast_saved'));
-        if (move) await refreshSidebarData();
-        await navigateTo(fmState.currentPath, false);
+        if (move) {
+          fmState.dirCache.clear();
+          await refreshSidebarData();
+        }
+        await navigateTo(fmState.currentPath, true);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -992,7 +1111,7 @@ export function initFileManagerEvents() {
         );
         fmState.items = res.items || [];
         fmState.searchQuery = '';
-        renderItems();
+        renderItems(true);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -1039,8 +1158,9 @@ export function initFileManagerEvents() {
     try {
       await apiFetch('/api/files/delete', { method: 'POST', body: { paths } });
       toast(t('toast_deleted'));
+      fmState.dirCache.clear();
       await refreshSidebarData();
-      await navigateTo(fmState.currentPath, false);
+      await navigateTo(fmState.currentPath, true);
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -1053,7 +1173,7 @@ export function initFileManagerEvents() {
     try {
       await apiFetch('/api/files/compress', { method: 'POST', body: { paths, name, dest: fmState.currentPath } });
       toast(t('toast_created'));
-      navigateTo(fmState.currentPath, false);
+      navigateTo(fmState.currentPath, true);
     } catch (err) {
       toast(err.message, 'error');
     }
