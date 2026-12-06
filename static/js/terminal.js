@@ -385,11 +385,10 @@ export function openTerminalModal() {
   openModal(
     t('term_login_title'),
     `
-      <p class="muted">${escapeHtml(t('term_login_sub'))}</p>
       <form id="term-login-form" class="stack-form">
         <div class="form-group">
           <label for="term-host-user">${escapeHtml(t('term_login_user'))}</label>
-          <input id="term-host-user" type="text" placeholder="root" autocomplete="username" required />
+          <input id="term-host-user" type="text" autocomplete="username" required />
         </div>
         <div class="form-group">
           <label for="term-host-pass">${escapeHtml(t('term_login_pass'))}</label>
