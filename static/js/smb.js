@@ -14,7 +14,7 @@ export async function loadSmbView() {
       apiFetch('/api/smb/shares'),
       apiFetch('/api/files/roots'),
     ]);
-    cachedRoots = rootsData.roots || [];
+    cachedRoots = rootsData.all_roots || rootsData.roots || [];
     renderSmbStatus(smbData.status);
     renderSharesList(smbData.shares || []);
     const confEl = document.getElementById('smb-conf-preview');

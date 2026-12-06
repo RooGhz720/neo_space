@@ -46,8 +46,38 @@ ARCHIVE_EXTENSIONS = {".zip", ".tar", ".gz", ".tgz", ".rar", ".7z"}
 MAX_TEXT_EDIT_BYTES = 2 * 1024 * 1024
 
 
+USER_SUBFOLDERS = ("Documents", "Downloads", "Gallery", "Media")
+
+
+def ensure_user_folders() -> list[dict[str, Any]]:
+    """Ensure safe default user folders exist inside DEFAULT_STORAGE_DIR and return them."""
+    DEFAULT_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    folders: list[dict[str, Any]] = [
+        {
+            "id": "user-root",
+            "key": "root",
+            "name": "Root",
+            "path": str(DEFAULT_STORAGE_DIR.resolve()),
+            **_safe_usage(DEFAULT_STORAGE_DIR),
+        }
+    ]
+    for sub in USER_SUBFOLDERS:
+        sub_path = (DEFAULT_STORAGE_DIR / sub).resolve()
+        sub_path.mkdir(parents=True, exist_ok=True)
+        folders.append(
+            {
+                "id": f"user-{sub.lower()}",
+                "key": sub.lower(),
+                "name": sub,
+                "path": str(sub_path),
+                **_safe_usage(sub_path),
+            }
+        )
+    return folders
+
+
 def get_allowed_roots() -> list[dict[str, Any]]:
-    """Return configured storage roots plus all detected disk partitions (HDD/flashdisk/internal)."""
+    """Return all allowed storage directories (used for security checks and detachable storage list)."""
     cfg = load_config()
     roots: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -55,6 +85,13 @@ def get_allowed_roots() -> list[dict[str, Any]]:
         os.environ.get("NEOSPACE_STRICT_ROOTS") == "1"
         or os.environ.get("CASALITE_STRICT_ROOTS") == "1"
     )
+
+    if not strict_roots:
+        for uf in ensure_user_folders():
+            key = uf["path"]
+            if key not in seen:
+                seen.add(key)
+                roots.append({**uf, "kind": "user"})
 
     for item in cfg.get("storage_roots", []):
         p = Path(item["path"]).resolve()
@@ -76,8 +113,10 @@ def get_allowed_roots() -> list[dict[str, Any]]:
                 )
 
     if not strict_roots:
-        # Include all mounted disk partitions (internal HDD/eMMC + USB flashdisk/HDD)
+        # Include ONLY external/detachable/USB drives in detachable storage list
         for disk in list_storage_disks():
+            if disk.get("kind") != "external":
+                continue
             mp = Path(disk["mountpoint"]).resolve()
             if mp.exists() and mp.is_dir():
                 key = str(mp)
@@ -88,7 +127,7 @@ def get_allowed_roots() -> list[dict[str, Any]]:
                             "id": f"part-{abs(hash(key)) % 100000}",
                             "name": disk["name"],
                             "path": key,
-                            "kind": disk["kind"],
+                            "kind": "external",
                             "total": disk["total"],
                             "used": disk["used"],
                             "free": disk["free"],
@@ -139,13 +178,18 @@ def get_allowed_roots() -> list[dict[str, Any]]:
         roots.append(
             {
                 "id": "nas-storage",
-                "name": "Local Storage",
+                "name": "Root",
                 "path": key,
-                "kind": "local",
+                "kind": "user",
                 **_safe_usage(DEFAULT_STORAGE_DIR),
             }
         )
     return roots
+
+
+def get_detachable_storage_roots() -> list[dict[str, Any]]:
+    """Return ONLY external/detachable USB/HDD storage devices for File Manager Storage section."""
+    return [r for r in get_allowed_roots() if r.get("kind") == "external"]
 
 
 def add_storage_root(name: str, path_str: str) -> dict[str, Any]:

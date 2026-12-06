@@ -46,20 +46,64 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-  echo "[*] Menghapus NeoSpace (dan sisa layanan lama bila ada)..."
+  echo "[*] Menghapus layanan NeoSpace (dan sisa layanan lama bila ada)..."
   systemctl disable --now "${APP_NAME}" casalite >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/${APP_NAME}.service" /etc/systemd/system/casalite.service
   rm -f "/etc/avahi/services/${APP_NAME}.service" /etc/avahi/services/casalite.service
+  rm -f "/etc/samba/${APP_NAME}.conf" /etc/samba/casalite.conf
+  if [[ -f /etc/samba/smb.conf ]]; then
+    sed -i '/neospace\.conf/d;/casalite\.conf/d' /etc/samba/smb.conf || true
+    systemctl reload-or-restart smbd >/dev/null 2>&1 || true
+  fi
   rm -f "/usr/local/bin/${APP_NAME}" /usr/local/bin/casalite
   rm -rf /opt/casalite
   systemctl daemon-reload >/dev/null 2>&1 || true
-  read -r -p "Hapus juga data konfigurasi di ${APP_DIR}/data? [y/N]: " DEL_DATA </dev/tty || DEL_DATA="n"
+
+  INSTALLED_PKGS_FILE="${APP_DIR}/.installed_pkgs"
+  SAVED_PKGS=""
+  if [[ -f "${INSTALLED_PKGS_FILE}" ]]; then
+    SAVED_PKGS="$(tr '\n' ' ' < "${INSTALLED_PKGS_FILE}" | xargs || true)"
+  fi
+
+  read -r -p "Hapus seluruh data, storage user, & folder ${APP_DIR}? [y/N]: " DEL_DATA </dev/tty || DEL_DATA="n"
   if [[ "${DEL_DATA,,}" == "y" ]]; then
     rm -rf "${APP_DIR}"
+    echo "[✓] Seluruh data & ${APP_DIR} dihapus."
   else
     find "${APP_DIR}" -mindepth 1 -maxdepth 1 ! -name 'data' ! -name '.env' -exec rm -rf {} + 2>/dev/null || true
+    echo "[*] Data di ${APP_DIR}/data dipertahankan."
   fi
-  echo "[✓] NeoSpace berhasil dihapus."
+
+  read -r -p "Hapus juga paket yang diperlukan NeoSpace (Samba, Avahi, WSDD, Python libs)? [y/N]: " DEL_PKGS </dev/tty || DEL_PKGS="n"
+  if [[ "${DEL_PKGS,,}" == "y" ]]; then
+    PKGS_TO_REMOVE="${SAVED_PKGS:-python3-flask python3-psutil python3-yaml python3-jwt python3-bcrypt python3-pil python3-waitress samba samba-common-bin avahi-daemon wsdd}"
+    if command -v apt-get >/dev/null 2>&1; then
+      apt-get purge -y ${PKGS_TO_REMOVE} || true
+      apt-get autoremove -y --purge || true
+    elif command -v dnf >/dev/null 2>&1; then
+      dnf remove -y ${PKGS_TO_REMOVE} || true
+    elif command -v pacman >/dev/null 2>&1; then
+      pacman -Rns --noconfirm samba avahi || true
+    elif command -v apk >/dev/null 2>&1; then
+      apk del samba avahi || true
+    fi
+    echo "[✓] Paket dependensi NeoSpace telah dihapus."
+  fi
+
+  read -r -p "Hapus juga Docker Engine? (Pilih N jika ingin lanjut pasang CasaOS) [y/N]: " DEL_DOCKER </dev/tty || DEL_DOCKER="n"
+  if [[ "${DEL_DOCKER,,}" == "y" ]]; then
+    if command -v apt-get >/dev/null 2>&1; then
+      apt-get purge -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker.io docker-compose || true
+      apt-get autoremove -y --purge || true
+    elif command -v dnf >/dev/null 2>&1; then
+      dnf remove -y docker docker-compose || true
+    elif command -v pacman >/dev/null 2>&1; then
+      pacman -Rns --noconfirm docker docker-compose || true
+    fi
+    echo "[✓] Docker Engine telah dihapus."
+  fi
+
+  echo "[✓] Uninstall NeoSpace selesai."
   exit 0
 fi
 
@@ -146,6 +190,9 @@ fi
 
 echo "[3/6] Menyalin NeoSpace ke ${APP_DIR}..."
 mkdir -p "${APP_DIR}" "${APP_DIR}/data"
+if [[ "${PKG_MGR}" == "apt" ]]; then
+  printf "%s\n" python3-flask python3-psutil python3-yaml python3-jwt python3-bcrypt python3-pil python3-waitress samba samba-common-bin avahi-daemon wsdd > "${APP_DIR}/.installed_pkgs"
+fi
 if [[ "${SRC_DIR}" != "${APP_DIR}" ]]; then
   tar -C "${SRC_DIR}" --exclude='./data' --exclude='./.env' --exclude='./venv' --exclude='./__pycache__' --exclude='./.git' -cf - . | tar -C "${APP_DIR}" -xf -
 fi

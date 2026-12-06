@@ -1,4 +1,4 @@
-"""Samba (SMB) share manager with per-folder password/user support."""
+"""Samba (SMB) share manager with per-folder password/user and public RW support."""
 
 from __future__ import annotations
 
@@ -19,16 +19,92 @@ PREVIEW_CONF = DATA_DIR / "smb_neospace.conf"
 
 _SHARE_NAME_RE = re.compile(r"^[A-Za-z0-9 _.-]{1,48}$")
 _USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{1,30}$")
+_NON_POSIX_FS = {"vfat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk"}
 
 
 def _is_linux_root_with_samba() -> tuple[bool, str]:
     if os.name == "nt":
-        return False, "Mode preview Windows (jalankan di Armbian Linux untuk mengaktifkan Samba)."
+        return False, "Mode preview Windows (jalankan di Armbian/Linux untuk mengaktifkan Samba)."
     if not shutil.which("smbd"):
-        return False, "Paket 'samba' belum terpasang di Armbian (sudo apt install samba)."
+        return False, "Paket 'samba' belum terpasang (sudo apt install samba)."
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         return False, "Layanan perlu dijalankan sebagai root/sudo untuk mengelola /etc/samba."
     return True, "Samba siap."
+
+
+def _detect_fs_type(path: Path) -> str:
+    """Detect filesystem type (ext4, vfat, exfat, ntfs, etc.) on Linux."""
+    if os.name == "nt" or not shutil.which("stat"):
+        return ""
+    res = subprocess.run(["stat", "-f", "-c", "%T", str(path)], capture_output=True, text=True, check=False)
+    if res.returncode == 0:
+        return res.stdout.strip().lower()
+    return ""
+
+
+def _guest_group_name() -> str:
+    """Return 'nogroup' on Debian/Ubuntu or 'nobody' on RHEL/Arch."""
+    if os.name == "nt":
+        return "nogroup"
+    try:
+        import grp
+
+        for candidate in ("nogroup", "nobody"):
+            try:
+                grp.getgrnam(candidate)
+                return candidate
+            except KeyError:
+                continue
+    except ImportError:
+        pass
+    return "nogroup"
+
+
+def _ensure_parent_traversal(path: Path) -> None:
+    """Ensure parent directories up to known roots have o+rx so Samba users can traverse."""
+    if os.name == "nt":
+        return
+    for parent in reversed(path.parents):
+        if str(parent) in {"/", "/opt", "/mnt", "/media", "/srv"}:
+            continue
+        if any(str(parent).startswith(prefix) for prefix in ("/opt/neospace", "/mnt/", "/media/", "/srv/")):
+            try:
+                mode = parent.stat().st_mode
+                if (mode & 0o005) != 0o005:
+                    os.chmod(parent, mode | 0o005)
+            except OSError:
+                pass
+
+
+def _apply_share_fs_permissions(path: Path, access_mode: str, username: str, read_only: bool) -> str:
+    """Apply Linux filesystem ownership & permissions for Samba RW access; return effective force_user."""
+    if os.name == "nt":
+        return "nobody"
+
+    _ensure_parent_traversal(path)
+    fs_type = _detect_fs_type(path)
+    is_non_posix = fs_type in _NON_POSIX_FS
+
+    if access_mode == "password" and username:
+        if is_non_posix:
+            return "root"
+        if not read_only:
+            subprocess.run(["chown", "-R", f"{username}:{username}", str(path)], capture_output=True, check=False)
+            subprocess.run(["chmod", "-R", "u+rwX,g+rwX,o+rX", str(path)], capture_output=True, check=False)
+        return username
+
+    # Public (guest) share
+    if is_non_posix:
+        # FAT32/exFAT/NTFS mounts ignore chown/chmod and are typically owned by root
+        return "root"
+
+    guest_grp = _guest_group_name()
+    if not read_only:
+        subprocess.run(["chown", "-R", f"nobody:{guest_grp}", str(path)], capture_output=True, check=False)
+        subprocess.run(["chmod", "-R", "a+rwX", str(path)], capture_output=True, check=False)
+    else:
+        subprocess.run(["chmod", "-R", "a+rX", str(path)], capture_output=True, check=False)
+    return "nobody"
 
 
 def get_smb_service_status() -> dict[str, Any]:
@@ -88,7 +164,7 @@ def render_samba_config(shares: list[dict[str, Any]]) -> str:
             continue
         name = share["name"]
         path = share["path"]
-        read_only = "yes" if share.get("read_only", False) else "no"
+        read_only = bool(share.get("read_only", False))
         browseable = "yes" if share.get("browseable", True) else "no"
         comment = (share.get("comment") or f"NeoSpace Share - {name}").replace("\n", " ")
 
@@ -96,21 +172,30 @@ def render_samba_config(shares: list[dict[str, Any]]) -> str:
         lines.append(f"   comment = {comment}")
         lines.append(f"   path = {path}")
         lines.append(f"   browseable = {browseable}")
-        lines.append(f"   read only = {read_only}")
-        lines.append("   create mask = 0664")
-        lines.append("   directory mask = 0775")
+        lines.append(f"   read only = {'yes' if read_only else 'no'}")
 
         if share.get("access_mode") == "password" and share.get("username"):
             user = share["username"]
+            force_user = share.get("force_user") or user
             lines.append("   guest ok = no")
             lines.append(f"   valid users = {user}")
-            if not share.get("read_only", False):
-                lines.append(f"   write list = {user}")
-            lines.append(f"   force user = {user}")
-        else:
-            lines.append("   guest ok = yes")
-            if not share.get("read_only", False):
+            if not read_only:
                 lines.append("   writable = yes")
+                lines.append(f"   write list = {user}")
+            lines.append(f"   force user = {force_user}")
+            lines.append("   create mask = 0664")
+            lines.append("   directory mask = 0775")
+        else:
+            force_user = share.get("force_user") or "nobody"
+            lines.append("   guest ok = yes")
+            lines.append("   guest only = yes")
+            lines.append(f"   force user = {force_user}")
+            if not read_only:
+                lines.append("   writable = yes")
+                lines.append("   create mask = 0666")
+                lines.append("   directory mask = 0777")
+                lines.append("   force create mode = 0666")
+                lines.append("   force directory mode = 0777")
         lines.append("")
     return "\n".join(lines)
 
@@ -142,7 +227,7 @@ def _ensure_linux_smb_user(username: str, password: str | None) -> None:
 
 
 def _ensure_include_in_main_smb_conf() -> None:
-    """Ensure /etc/samba/smb.conf includes /etc/samba/neospace.conf and map to guest."""
+    """Ensure /etc/samba/smb.conf configures guest mapping and includes /etc/samba/neospace.conf."""
     include_line = f"include = {SAMBA_INCLUDE_CONF}"
     if not SAMBA_MAIN_CONF.exists():
         default_main = (
@@ -151,6 +236,7 @@ def _ensure_include_in_main_smb_conf() -> None:
             "   server string = NeoSpace NAS\n"
             "   server role = standalone server\n"
             "   map to guest = Bad User\n"
+            "   guest account = nobody\n"
             "   server min protocol = SMB2\n"
             f"   {include_line}\n"
         )
@@ -160,8 +246,12 @@ def _ensure_include_in_main_smb_conf() -> None:
 
     content = SAMBA_MAIN_CONF.read_text(encoding="utf-8", errors="replace")
     updated = content.replace("include = /etc/samba/casalite.conf\n", "").replace("include = /etc/samba/casalite.conf", "")
-    if "map to guest" not in content.lower():
+    if "map to guest" not in updated.lower():
         updated = updated.replace("[global]", "[global]\n   map to guest = Bad User", 1)
+    if "guest account" not in updated.lower():
+        updated = updated.replace("[global]", "[global]\n   guest account = nobody", 1)
+    if "server min protocol" not in updated.lower():
+        updated = updated.replace("[global]", "[global]\n   server min protocol = SMB2", 1)
     if str(SAMBA_INCLUDE_CONF) not in updated:
         updated = updated.rstrip() + f"\n\n{include_line}\n"
     if updated != content:
@@ -187,10 +277,12 @@ def apply_samba_config(shares: list[dict[str, Any]]) -> dict[str, Any]:
             raise RuntimeError(f"Konfigurasi Samba tidak valid: {check.stderr.strip()}")
 
     if shutil.which("systemctl"):
-        subprocess.run(["systemctl", "enable", "smbd"], capture_output=True, check=False)
-        res = subprocess.run(["systemctl", "reload-or-restart", "smbd"], capture_output=True, text=True, check=False)
+        subprocess.run(["systemctl", "enable", "smbd", "nmbd"], capture_output=True, check=False)
+        res = subprocess.run(["systemctl", "restart", "smbd", "nmbd"], capture_output=True, text=True, check=False)
         if res.returncode != 0:
-            raise RuntimeError(f"Gagal me-reload smbd: {res.stderr.strip()}")
+            res = subprocess.run(["systemctl", "reload-or-restart", "smbd"], capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"Gagal me-reload smbd: {res.stderr.strip()}")
 
     return {"applied": True, "preview_only": False, "message": "Konfigurasi Samba diterapkan.", "config": rendered}
 
@@ -225,7 +317,7 @@ def list_shares() -> dict[str, Any]:
 
 
 def upsert_share(payload: dict[str, Any], share_id: str | None = None) -> dict[str, Any]:
-    """Create or update an SMB share, optionally configuring its folder password."""
+    """Create or update an SMB share, configuring Linux permissions for RW access."""
     name = _sanitize_share_name(payload.get("name", ""))
     raw_path = (payload.get("path") or "").strip()
     if not raw_path:
@@ -241,6 +333,7 @@ def upsert_share(payload: dict[str, Any], share_id: str | None = None) -> dict[s
         raise NotADirectoryError("Path share harus berupa folder.")
 
     access_mode = "password" if payload.get("access_mode") == "password" else "public"
+    read_only = bool(payload.get("read_only", False))
     username = ""
     password = payload.get("password") or ""
 
@@ -263,11 +356,11 @@ def upsert_share(payload: dict[str, Any], share_id: str | None = None) -> dict[s
             raise ValueError(f"Nama share '{name}' sudah digunakan.")
 
     ready, _ = _is_linux_root_with_samba()
-    if ready and access_mode == "password":
-        _ensure_linux_smb_user(username, password or None)
-        if not payload.get("read_only", False):
-            subprocess.run(["chown", "-R", f"{username}:{username}", str(resolved_path)], capture_output=True, check=False)
-            subprocess.run(["chmod", "-R", "775", str(resolved_path)], capture_output=True, check=False)
+    force_user = "nobody" if access_mode == "public" else username
+    if ready:
+        if access_mode == "password":
+            _ensure_linux_smb_user(username, password or None)
+        force_user = _apply_share_fs_permissions(resolved_path, access_mode, username, read_only)
 
     sid = share_id or f"share-{abs(hash(name.lower())) % 1000000}"
     record = {
@@ -276,8 +369,9 @@ def upsert_share(payload: dict[str, Any], share_id: str | None = None) -> dict[s
         "path": str(resolved_path),
         "access_mode": access_mode,
         "username": username,
+        "force_user": force_user,
         "has_password": (access_mode == "password") and (bool(password) or bool((existing_item or {}).get("has_password"))),
-        "read_only": bool(payload.get("read_only", False)),
+        "read_only": read_only,
         "browseable": bool(payload.get("browseable", True)),
         "enabled": bool(payload.get("enabled", True)),
         "comment": (payload.get("comment") or "").strip(),

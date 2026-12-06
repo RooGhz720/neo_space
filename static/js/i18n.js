@@ -76,6 +76,8 @@ export const TRANSLATIONS = {
 
     // File Manager
     fm_title: 'Berkas',
+    fm_user_folders: 'Folder Pengguna',
+    fm_no_external: 'Tidak ada perangkat USB/eksternal',
     fm_shared_smb: 'Berbagi (SMB)',
     fm_starred: 'Favorit',
     fm_starred_empty: 'Klik ☆ untuk tambah favorit',
@@ -317,6 +319,8 @@ export const TRANSLATIONS = {
 
     // File Manager
     fm_title: 'Files',
+    fm_user_folders: 'User Folders',
+    fm_no_external: 'No USB / external devices',
     fm_shared_smb: 'Shared (SMB)',
     fm_starred: 'Starred',
     fm_starred_empty: 'Click ☆ to star a folder',

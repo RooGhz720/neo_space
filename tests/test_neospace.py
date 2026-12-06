@@ -218,6 +218,8 @@ class NeoSpaceTestCase(unittest.TestCase):
         self.assertIn("guest ok = no", conf)
         self.assertIn("[Film]", conf)
         self.assertIn("guest ok = yes", conf)
+        self.assertIn("guest only = yes", conf)
+        self.assertIn("force user = nobody", conf)
 
         sid = listed["shares"][0]["id"]
         dres = self.client.delete(f"/api/smb/shares/{sid}")

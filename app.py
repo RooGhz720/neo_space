@@ -332,7 +332,9 @@ def create_app() -> Flask:
         return jsonify(
             {
                 "ok": True,
-                "roots": filemanager.get_allowed_roots(),
+                "user_folders": filemanager.ensure_user_folders(),
+                "roots": filemanager.get_detachable_storage_roots(),
+                "all_roots": filemanager.get_allowed_roots(),
                 "starred": cfg.get("starred_paths", []),
                 "clouds": cloud.list_cloud_remotes(),
                 "disks": system.list_storage_disks(),

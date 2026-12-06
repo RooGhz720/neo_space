@@ -3,7 +3,9 @@ import { getLang, t } from './i18n.js';
 import { loadSmbView, openShareModal, setOnSmbChanged } from './smb.js';
 
 const fmState = {
+  userFolders: [],
   roots: [],
+  allRoots: [],
   starred: [],
   clouds: [],
   smbShares: [],
@@ -40,7 +42,9 @@ export async function loadFileManager(targetPath = null, subMode = 'files') {
       apiFetch('/api/files/roots'),
       apiFetch('/api/smb/shares'),
     ]);
+    fmState.userFolders = rootsRes.user_folders || [];
     fmState.roots = rootsRes.roots || [];
+    fmState.allRoots = rootsRes.all_roots || [];
     fmState.starred = rootsRes.starred || [];
     fmState.clouds = rootsRes.clouds || [];
     fmState.smbShares = smbRes.shares || [];
@@ -51,7 +55,12 @@ export async function loadFileManager(targetPath = null, subMode = 'files') {
       return;
     }
 
-    const pathToLoad = targetPath || fmState.currentPath || fmState.roots[0]?.path || '';
+    const pathToLoad =
+      targetPath ||
+      fmState.currentPath ||
+      fmState.userFolders[0]?.path ||
+      fmState.roots[0]?.path ||
+      '';
     await navigateTo(pathToLoad, false);
   } catch (err) {
     toast(err.message, 'error');
@@ -182,6 +191,24 @@ async function navigateTo(path, pushHistory = true) {
 }
 
 function renderSidebar() {
+  const userFoldersEl = document.getElementById('fm-user-folders-list');
+  if (userFoldersEl) {
+    const ufIcons = { root: '🏠', documents: '📄', downloads: '⬇️', gallery: '🖼️', media: '🎬' };
+    userFoldersEl.innerHTML = fmState.userFolders
+      .map((uf) => {
+        const active = fmState.mode === 'files' && fmState.currentPath === uf.path ? 'active' : '';
+        return `
+          <button class="zfiles-nav-item ${active}" data-uf-path="${escapeHtml(uf.path)}" title="${escapeHtml(uf.path)}">
+            <span class="zfiles-nav-ico">${ufIcons[uf.key] || '📁'}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(uf.name)}</span>
+          </button>`;
+      })
+      .join('');
+    userFoldersEl.querySelectorAll('[data-uf-path]').forEach((btn) => {
+      btn.addEventListener('click', () => navigateTo(btn.dataset.ufPath));
+    });
+  }
+
   const sharedBtn = document.getElementById('btn-fm-shared-smb');
   sharedBtn.classList.toggle('active', fmState.mode === 'smb');
 
@@ -221,29 +248,31 @@ function renderSidebar() {
     });
   }
 
-  // All partitions/drives
+  // Detachable / USB storage devices ONLY
   const rootsEl = document.getElementById('fm-roots-list');
-  rootsEl.innerHTML = fmState.roots
-    .map((r) => {
-      const active =
-        fmState.mode === 'files' &&
-        (fmState.currentPath === r.path || fmState.currentPath.startsWith(r.path))
-          ? 'active'
-          : '';
-      const isExt = r.kind === 'external';
-      const ico = r.kind === 'cloud' ? '☁️' : isExt ? '🔌' : '💾';
-      const capSub = r.total ? ` (${formatBytes(r.free)})` : '';
-      return `
-        <button class="zfiles-nav-item ${active}" data-root-path="${escapeHtml(r.path)}" title="${escapeHtml(r.path)}">
-          <span class="zfiles-nav-ico">${ico}</span>
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.name)}${capSub}</span>
-        </button>`;
-    })
-    .join('');
+  if (!fmState.roots.length) {
+    rootsEl.innerHTML = `<div class="zfiles-muted-empty">${escapeHtml(t('fm_no_external'))}</div>`;
+  } else {
+    rootsEl.innerHTML = fmState.roots
+      .map((r) => {
+        const active =
+          fmState.mode === 'files' &&
+          (fmState.currentPath === r.path || fmState.currentPath.startsWith(r.path))
+            ? 'active'
+            : '';
+        const capSub = r.total ? ` (${formatBytes(r.free)})` : '';
+        return `
+          <button class="zfiles-nav-item ${active}" data-root-path="${escapeHtml(r.path)}" title="${escapeHtml(r.path)}">
+            <span class="zfiles-nav-ico">🔌</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.name)}${capSub}</span>
+          </button>`;
+      })
+      .join('');
 
-  rootsEl.querySelectorAll('[data-root-path]').forEach((btn) => {
-    btn.addEventListener('click', () => navigateTo(btn.dataset.rootPath));
-  });
+    rootsEl.querySelectorAll('[data-root-path]').forEach((btn) => {
+      btn.addEventListener('click', () => navigateTo(btn.dataset.rootPath));
+    });
+  }
 
   // Cloud Storage list
   const cloudEl = document.getElementById('fm-cloud-list');
@@ -815,6 +844,7 @@ function uploadFilesWithProgress(fileList) {
 function promptCopyOrMove(move = false, explicitPaths = null) {
   const paths = explicitPaths || Array.from(fmState.selected);
   if (!paths.length) return;
+  const quickTargets = [...fmState.userFolders, ...fmState.roots];
   openModal(move ? t('fm_move') : t('fm_copy'), `
     <form id="fm-cm-form" class="stack-form">
       <div class="form-group">
@@ -822,7 +852,7 @@ function promptCopyOrMove(move = false, explicitPaths = null) {
         <input id="fm-cm-dest" type="text" value="${escapeHtml(fmState.currentPath)}" required />
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        ${fmState.roots.map((r) => `<button type="button" class="btn btn-sm btn-glass" data-pick-root="${escapeHtml(r.path)}">${escapeHtml(r.name)}</button>`).join('')}
+        ${quickTargets.map((r) => `<button type="button" class="btn btn-sm btn-glass" data-pick-root="${escapeHtml(r.path)}">${escapeHtml(r.name)}</button>`).join('')}
       </div>
       <button type="submit" class="btn btn-primary">${escapeHtml(move ? t('fm_move') : t('fm_copy'))}</button>
     </form>
