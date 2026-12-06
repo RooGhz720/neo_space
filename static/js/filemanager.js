@@ -93,10 +93,14 @@ export async function loadFileManager(targetPath = null, subMode = 'files') {
     if (immediatePath && fmState.dirCache.has(immediatePath)) {
       fmState.mode = 'files';
       document.getElementById('fm-smb-panel').classList.add('hidden');
+      document.getElementById('btn-smb-refresh')?.classList.add('hidden');
+      document.getElementById('fm-breadcrumbs')?.classList.remove('hidden');
       document.getElementById('fm-items-container').classList.remove('hidden');
       document.getElementById('fm-file-actions-bar').classList.remove('hidden');
       applyDirectoryResponse(fmState.dirCache.get(immediatePath));
     } else if (fmState.userFolders.length) {
+      document.getElementById('btn-smb-refresh')?.classList.add('hidden');
+      document.getElementById('fm-breadcrumbs')?.classList.remove('hidden');
       renderSidebar();
     }
 
@@ -140,6 +144,8 @@ async function showSmbMode() {
   document.getElementById('fm-selection-bar').classList.add('hidden');
   document.getElementById('fm-file-actions-bar').classList.add('hidden');
   document.getElementById('fm-smb-panel').classList.remove('hidden');
+  document.getElementById('btn-smb-refresh')?.classList.remove('hidden');
+  document.getElementById('fm-breadcrumbs')?.classList.add('hidden');
   document.getElementById('fm-item-count').textContent = `${fmState.smbShares.length}`;
   document.getElementById('fm-breadcrumbs').innerHTML = '';
   document.getElementById('fm-capacity-text').textContent = '-';
@@ -158,6 +164,8 @@ async function openCloudRemote(remoteId, subPath = '') {
     fmState.currentCloudId = remoteId;
     fmState.currentCloudPath = subPath;
     document.getElementById('fm-smb-panel').classList.add('hidden');
+    document.getElementById('btn-smb-refresh')?.classList.add('hidden');
+    document.getElementById('fm-breadcrumbs')?.classList.remove('hidden');
     document.getElementById('fm-items-container').classList.remove('hidden');
     document.getElementById('fm-file-actions-bar').classList.add('hidden');
     document.getElementById('fm-selection-bar').classList.add('hidden');
@@ -240,6 +248,8 @@ async function navigateTo(path, force = false) {
     fmState.mode = 'files';
     fmState.openMenuPath = null;
     document.getElementById('fm-smb-panel').classList.add('hidden');
+    document.getElementById('btn-smb-refresh')?.classList.add('hidden');
+    document.getElementById('fm-breadcrumbs')?.classList.remove('hidden');
     document.getElementById('fm-items-container').classList.remove('hidden');
     document.getElementById('fm-file-actions-bar').classList.remove('hidden');
 
@@ -637,8 +647,8 @@ function renderItems(forceRender = false) {
         <div class="zfiles-empty-actions">
           <button id="empty-btn-mkdir" class="zfiles-btn">📁 ${escapeHtml(t('fm_new_folder'))}</button>
           <button id="empty-btn-newfile" class="zfiles-btn">📄 ${escapeHtml(t('fm_new_file'))}</button>
-          <label class="zfiles-import-btn" style="cursor:pointer">
-            <span>⇪ ${escapeHtml(t('fm_import'))}</span>
+          <label class="zfiles-btn">
+            <span>${escapeHtml(t('fm_import'))}</span>
             <input id="empty-upload-input" type="file" multiple hidden />
           </label>
         </div>
@@ -906,13 +916,13 @@ function openPhotoViewer(startItem) {
       </div>
       <div class="media-controls-bar">
         <div class="media-controls-group">
-          <button id="fm-photo-prev" type="button" class="btn btn-sm btn-glass" ${list.length <= 1 ? 'disabled' : ''}>‹ ${escapeHtml(t('media_prev_photo'))}</button>
-          <button id="fm-photo-slideshow" type="button" class="btn btn-sm btn-primary" ${list.length <= 1 ? 'disabled' : ''}>▶ ${escapeHtml(t('media_slideshow_start'))}</button>
-          <button id="fm-photo-next" type="button" class="btn btn-sm btn-glass" ${list.length <= 1 ? 'disabled' : ''}>${escapeHtml(t('media_next_photo'))} ›</button>
+          <button id="fm-photo-prev" type="button" class="btn btn-sm btn-glass" ${list.length <= 1 ? 'disabled' : ''}>${escapeHtml(t('media_prev_photo'))}</button>
+          <button id="fm-photo-slideshow" type="button" class="btn btn-sm btn-primary" ${list.length <= 1 ? 'disabled' : ''}>${escapeHtml(t('media_slideshow_start'))}</button>
+          <button id="fm-photo-next" type="button" class="btn btn-sm btn-glass" ${list.length <= 1 ? 'disabled' : ''}>${escapeHtml(t('media_next_photo'))}</button>
           <span id="fm-photo-counter" class="media-time-pill">${idx + 1} / ${list.length}</span>
         </div>
         <div class="media-controls-group">
-          <button id="fm-photo-exif-btn" type="button" class="btn btn-sm btn-glass">ℹ ${escapeHtml(t('media_exif'))}</button>
+          <button id="fm-photo-exif-btn" type="button" class="btn btn-sm btn-glass">${escapeHtml(t('media_exif'))}</button>
           <a id="fm-photo-dl" class="btn btn-sm btn-primary" href="${firstDl}">${escapeHtml(t('fm_download'))}</a>
         </div>
       </div>
@@ -976,10 +986,10 @@ function openPhotoViewer(startItem) {
         if (slideTimer) {
           clearInterval(slideTimer);
           slideTimer = null;
-          slideBtn.textContent = `▶ ${t('media_slideshow_start')}`;
+          slideBtn.textContent = t('media_slideshow_start');
           slideBtn.classList.replace('btn-danger', 'btn-primary');
         } else {
-          slideBtn.textContent = `⏸ ${t('media_slideshow_stop')}`;
+          slideBtn.textContent = t('media_slideshow_stop');
           slideBtn.classList.replace('btn-primary', 'btn-danger');
           slideTimer = setInterval(() => loadPhotoAt(idx + 1), 3000);
         }
@@ -1028,13 +1038,13 @@ function openVideoPlayer(item) {
       <video id="fm-video-el" class="preview-media" controls autoplay src="${inlineUrl}"></video>
       <div class="media-controls-bar">
         <div class="media-controls-group">
-          <button id="fm-vid-back5" type="button" class="btn btn-sm btn-glass">⏮ ${escapeHtml(t('media_prev_5s'))}</button>
-          <button id="fm-vid-toggle" type="button" class="btn btn-sm btn-primary">⏸ ${escapeHtml(t('media_pause'))}</button>
-          <button id="fm-vid-fwd5" type="button" class="btn btn-sm btn-glass">${escapeHtml(t('media_next_5s'))} ⏭</button>
+          <button id="fm-vid-back5" type="button" class="btn btn-sm btn-glass">${escapeHtml(t('media_prev_5s'))}</button>
+          <button id="fm-vid-toggle" type="button" class="btn btn-sm btn-primary">${escapeHtml(t('media_pause'))}</button>
+          <button id="fm-vid-fwd5" type="button" class="btn btn-sm btn-glass">${escapeHtml(t('media_next_5s'))}</button>
           <span id="fm-vid-time" class="media-time-pill">00:00 / 00:00</span>
         </div>
         <div class="media-controls-group">
-          <button id="fm-vid-info-btn" type="button" class="btn btn-sm btn-glass">ℹ ${escapeHtml(t('media_info'))}</button>
+          <button id="fm-vid-info-btn" type="button" class="btn btn-sm btn-glass">${escapeHtml(t('media_info'))}</button>
           <a class="btn btn-sm btn-glass" href="${dlUrl}">${escapeHtml(t('fm_download'))}</a>
         </div>
       </div>
@@ -1066,7 +1076,7 @@ function openVideoPlayer(item) {
       };
 
       const syncPlayState = () => {
-        toggleBtn.textContent = video.paused ? `▶ ${t('media_play')}` : `⏸ ${t('media_pause')}`;
+        toggleBtn.textContent = video.paused ? t('media_play') : t('media_pause');
       };
       const syncTime = () => {
         const cur = formatDuration(video.currentTime || 0);

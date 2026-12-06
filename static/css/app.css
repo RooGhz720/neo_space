@@ -909,6 +909,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
 }
 .zfiles-import-btn:hover { background: #1d4ed8; }
 .zfiles-btn {
+  display: inline-flex; align-items: center; justify-content: center; height: 32px;
   padding: 6px 11px; border-radius: 8px; border: 1px solid #cbd5e1; background: #ffffff;
   color: #1e293b; font-size: 0.8rem; font-weight: 500; cursor: pointer; text-decoration: none;
 }
@@ -1057,7 +1058,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
 }
 
 /* SMB inside File Manager */
-.zfiles-smb-panel { flex: 1; padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.zfiles-smb-panel { flex: 1; padding: 12px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .zfiles-smb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .zfiles-smb-head h4 { font-size: 1.05rem; color: #0f172a; }
 .zfiles-subtext { font-size: 0.82rem; color: #64748b; margin-top: 2px; }

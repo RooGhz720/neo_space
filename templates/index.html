@@ -256,6 +256,7 @@
           <!-- Top Bar with CasaOS-style Breadcrumb Path & Windows Close (X) -->
           <div class="zfiles-topbar">
             <div class="zfiles-topbar-left">
+              <button id="btn-smb-refresh" class="zfiles-btn hidden" data-i18n="smb_refresh">Refresh</button>
               <div id="fm-breadcrumbs" class="zfiles-breadcrumbs"></div>
             </div>
 
@@ -269,7 +270,7 @@
                 </select>
                 <button id="btn-fm-new-folder" class="zfiles-icon-btn" title="Buat Folder">📁</button>
                 <button id="btn-fm-new-file" class="zfiles-icon-btn" title="Buat Berkas">📄</button>
-                <label id="fm-topbar-import-lbl" class="zfiles-import-btn">
+                <label id="fm-topbar-import-lbl" class="zfiles-btn">
                   <span data-i18n="fm_import">Unggah</span>
                   <input id="fm-upload-input" type="file" multiple hidden />
                 </label>
@@ -307,11 +308,6 @@
           <div id="fm-items-container" class="zfiles-items grid-mode"></div>
 
           <div id="fm-smb-panel" class="zfiles-smb-panel hidden">
-            <div class="zfiles-smb-head" style="justify-content:flex-end">
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button id="btn-smb-refresh" class="zfiles-btn" data-i18n="smb_refresh">Refresh</button>
-              </div>
-            </div>
             <div id="smb-shares-list" class="zfiles-smb-list"></div>
             <details class="zfiles-conf-details">
               <summary>neospace.conf</summary>
