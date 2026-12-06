@@ -30,7 +30,7 @@ _load_dotenv()
 from flask import Flask, jsonify, render_template, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
-from casabox import auth, cloud, docker_mgr, filemanager, smb, system, updater
+from casabox import auth, cloud, docker_mgr, filemanager, smb, system, terminal_mgr, updater
 from casabox.config import (
     AVATARS_DIR,
     BUILTIN_WALLPAPERS,
@@ -770,6 +770,74 @@ def create_app() -> Flask:
             return jsonify({"ok": True, "result": docker_mgr.prune_docker()})
         except Exception as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
+
+    # ---- Host Linux Terminal ----
+    def _term_owner() -> str:
+        _, payload = auth.is_authenticated(request)
+        return str((payload or {}).get("sub") or "admin")
+
+    @app.post("/api/terminal/login")
+    @auth.require_auth
+    def api_terminal_login():
+        data = request.get_json(silent=True) or {}
+        try:
+            sess = terminal_mgr.create_terminal_session(
+                username=data.get("username", ""),
+                password=data.get("password", ""),
+                owner=_term_owner(),
+                cols=int(data.get("cols") or 96),
+                rows=int(data.get("rows") or 26),
+            )
+            return jsonify({"ok": True, **sess})
+        except ValueError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        except PermissionError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 401
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    @app.get("/api/terminal/output")
+    @auth.require_auth
+    def api_terminal_output():
+        sid = request.args.get("session_id", "").strip()
+        try:
+            cursor = int(request.args.get("cursor") or 0)
+            res = terminal_mgr.read_terminal_output(sid, _term_owner(), cursor=cursor)
+            return jsonify({"ok": True, **res})
+        except KeyError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 404
+
+    @app.post("/api/terminal/input")
+    @auth.require_auth
+    def api_terminal_input():
+        data = request.get_json(silent=True) or {}
+        sid = (data.get("session_id") or "").strip()
+        try:
+            terminal_mgr.write_terminal_input(sid, _term_owner(), data.get("data", ""))
+            return jsonify({"ok": True})
+        except KeyError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 404
+        except RuntimeError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    @app.post("/api/terminal/resize")
+    @auth.require_auth
+    def api_terminal_resize():
+        data = request.get_json(silent=True) or {}
+        sid = (data.get("session_id") or "").strip()
+        try:
+            terminal_mgr.resize_terminal(sid, _term_owner(), int(data.get("cols") or 96), int(data.get("rows") or 26))
+            return jsonify({"ok": True})
+        except KeyError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 404
+
+    @app.post("/api/terminal/close")
+    @auth.require_auth
+    def api_terminal_close():
+        data = request.get_json(silent=True) or {}
+        sid = (data.get("session_id") or "").strip()
+        terminal_mgr.close_terminal_session(sid, _term_owner())
+        return jsonify({"ok": True})
 
     return app
 

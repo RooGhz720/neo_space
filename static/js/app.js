@@ -10,6 +10,7 @@ import {
   setOnDockerChanged,
 } from './docker.js';
 import { initSmbEvents, loadSmbView } from './smb.js';
+import { openTerminalModal } from './terminal.js';
 
 const RING_CIRCUMFERENCE = 194.78;
 
@@ -993,6 +994,10 @@ function bindGlobalEvents() {
     openChangePasswordModal();
   });
   document.getElementById('dock-btn-docker').addEventListener('click', () => switchView('docker'));
+  document.getElementById('dock-btn-terminal')?.addEventListener('click', () => {
+    document.getElementById('user-dock-menu').classList.add('hidden');
+    openTerminalModal();
+  });
   document.getElementById('dock-btn-update').addEventListener('click', () => {
     document.getElementById('user-dock-menu').classList.add('hidden');
     openSystemUpdateModal();

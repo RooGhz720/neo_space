@@ -1200,6 +1200,35 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
 .sm-card-title { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 0.92rem; flex-wrap: wrap; }
 .sm-card-sub { font-size: 0.76rem; color: var(--text-muted); margin-top: 2px; }
 .sm-card-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* Host Terminal */
+.modal-dialog.term-dialog { max-width: 900px; }
+.term-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.term-viewport {
+  background: rgba(5, 9, 18, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  padding: 12px 14px;
+  height: 430px;
+  overflow-y: auto;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.38;
+  color: #e2e8f0;
+  white-space: pre;
+  outline: none;
+  cursor: text;
+  user-select: text;
+}
+.term-viewport:focus { border-color: var(--accent-blue); }
+.term-cursor { background: #38bdf8; color: #041222; border-radius: 2px; }
+.ansi-bold { font-weight: 700; }
+.ansi-fg-30 { color: #475569; } .ansi-fg-31 { color: #f87171; } .ansi-fg-32 { color: #4ade80; }
+.ansi-fg-33 { color: #facc15; } .ansi-fg-34 { color: #60a5fa; } .ansi-fg-35 { color: #c084fc; }
+.ansi-fg-36 { color: #22d3ee; } .ansi-fg-37 { color: #f8fafc; }
+.ansi-fg-90 { color: #94a3b8; } .ansi-fg-91 { color: #fca5a5; } .ansi-fg-92 { color: #86efac; }
+.ansi-fg-93 { color: #fde047; } .ansi-fg-94 { color: #93c5fd; } .ansi-fg-95 { color: #d8b4fe; }
+.ansi-fg-96 { color: #67e8f9; } .ansi-fg-97 { color: #ffffff; }
 .editor-textarea { min-height: 320px; font-family: ui-monospace, Consolas, monospace; font-size: 0.84rem; line-height: 1.5; }
 .log-box {
   padding: 13px; border-radius: 10px; background: rgba(2, 6, 23, 0.85); border: 1px solid rgba(255, 255, 255, 0.12);

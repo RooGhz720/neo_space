@@ -324,6 +324,31 @@ class NeoSpaceTestCase(unittest.TestCase):
         self.assertEqual(len(data["stacks"]), 1)
         self.assertEqual(data["stacks"][0]["name"], "adguard")
 
+    def test_06_host_terminal_auth_and_session(self) -> None:
+        self._ensure_authenticated()
+
+        bad = self.client.post("/api/terminal/login", json={"username": "Majalengka", "password": "wrong"})
+        self.assertEqual(bad.status_code, 401)
+
+        ok = self.client.post("/api/terminal/login", json={"username": "Majalengka", "password": "24434"})
+        self.assertEqual(ok.status_code, 200)
+        sess = ok.get_json()
+        sid = sess["session_id"]
+        self.assertTrue(sess["alive"])
+
+        wr = self.client.post("/api/terminal/input", json={"session_id": sid, "data": "echo NEOSPACE_TERM_OK\r\n"})
+        self.assertEqual(wr.status_code, 200)
+
+        out_res = self.client.get("/api/terminal/output", query_string={"session_id": sid, "cursor": 0})
+        self.assertEqual(out_res.status_code, 200)
+        self.assertIn("chunks", out_res.get_json())
+
+        cl = self.client.post("/api/terminal/close", json={"session_id": sid})
+        self.assertEqual(cl.status_code, 200)
+
+        after = self.client.get("/api/terminal/output", query_string={"session_id": sid, "cursor": 0})
+        self.assertEqual(after.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
