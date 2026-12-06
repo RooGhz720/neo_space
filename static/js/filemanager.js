@@ -953,11 +953,6 @@ export function initFileManagerEvents() {
   document.getElementById('btn-fm-shared-smb').addEventListener('click', showSmbMode);
   document.getElementById('btn-fm-add-cloud').addEventListener('click', openAddCloudModal);
 
-  document.getElementById('btn-fm-home').addEventListener('click', () => {
-    const homePath = fmState.userFolders[0]?.path || fmState.roots[0]?.path || '';
-    if (homePath) navigateTo(homePath);
-  });
-
   document.getElementById('btn-fm-star-current').addEventListener('click', async () => {
     if (!fmState.currentPath || fmState.mode !== 'files') return;
     try {

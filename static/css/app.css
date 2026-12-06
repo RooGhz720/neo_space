@@ -45,6 +45,8 @@ body {
   background-size: cover;
   background-position: center;
   filter: blur(var(--wallpaper-blur));
+  transform: translateZ(0);
+  will-change: filter;
   transition: background-image 0.35s ease, filter 0.25s ease;
 }
 
@@ -181,14 +183,51 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
   padding: 20px 24px 86px;
 }
 
-.view-section { display: none; }
-.view-section.active {
-  display: block;
-  animation: smoothViewIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+.view-section { display: block; }
+.view-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  overflow-y: auto;
+  padding: 26px 20px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.22);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.16s ease, visibility 0.16s ease;
 }
-@keyframes smoothViewIn {
-  from { opacity: 0; transform: translate3d(0, 8px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+.view-overlay.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.view-overlay .panel-window {
+  width: 100%;
+  max-width: 1200px;
+  margin: auto 0;
+  transform: translate3d(0, 10px, 0);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.view-overlay.active .panel-window {
+  transform: translate3d(0, 0, 0);
+}
+.view-files-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.14s ease-out, visibility 0.14s ease-out;
+  will-change: opacity;
+}
+.view-files-layer.active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
 }
 
 /* ================= HOMESCREEN ================= */
@@ -580,9 +619,9 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
   width: 182px;
   padding: 6px;
   border-radius: 12px;
-  background: rgba(15, 22, 36, 0.92);
-  backdrop-filter: blur(var(--card-blur));
-  -webkit-backdrop-filter: blur(var(--card-blur));
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--card-blur)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--card-blur)) saturate(160%);
   border: 1px solid rgba(255, 255, 255, 0.2);
   box-shadow: 0 14px 32px rgba(2, 6, 23, 0.55);
   display: flex;
@@ -678,7 +717,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
 .user-dock-menu {
   width: 260px;
   padding: 10px;
-  background: rgba(15, 22, 36, 0.86);
+  background: var(--glass-bg);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -714,11 +753,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
 
 /* ================= FULLSCREEN FILE MANAGER WINDOW ================= */
 .zfiles-window.fullscreen {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 60;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   margin: 0;
   max-width: none;
   border-radius: 0;
@@ -728,39 +766,13 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
   overflow: hidden;
   background: #ffffff;
   color: #0f172a;
-  animation: smoothWindowOpen 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: transform, opacity;
-}
-@keyframes smoothWindowOpen {
-  from { opacity: 0; transform: scale(0.985) translate3d(0, 10px, 0); }
-  to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+  contain: layout style;
 }
 .zfiles-actions-cluster {
   display: flex;
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
-}
-.zfiles-home-btn {
-  padding: 6px 13px;
-  height: 32px;
-  border-radius: 8px;
-  border: 1px solid #2563eb;
-  background: #2563eb;
-  color: #ffffff;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex-shrink: 0;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-.zfiles-home-btn:hover {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
 }
 .zfiles-win-close {
   width: 36px;

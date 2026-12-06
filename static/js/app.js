@@ -78,7 +78,9 @@ async function checkAuthAndStart() {
     await Promise.all([refreshSystemOverview(), refreshWeather(), loadDockerView(), loadSmbView(), checkSystemUpdateSilent()]);
 
     if (telemetryTimer) clearInterval(telemetryTimer);
-    telemetryTimer = setInterval(refreshSystemOverview, 4000);
+    telemetryTimer = setInterval(() => {
+      if (state.activeView !== 'files') refreshSystemOverview();
+    }, 4000);
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -123,7 +125,10 @@ function showAuthScreen(isSetup) {
 function switchView(viewName, opts = {}) {
   state.activeView = viewName;
   document.getElementById('user-dock-menu').classList.add('hidden');
-  document.querySelectorAll('.view-section').forEach((s) => s.classList.toggle('active', s.id === `view-${viewName}`));
+
+  ['files', 'docker', 'settings'].forEach((name) => {
+    document.getElementById(`view-${name}`)?.classList.toggle('active', viewName === name);
+  });
 
   if (viewName === 'files') loadFileManager(opts.path || null, opts.subMode || 'files');
   if (viewName === 'docker') loadDockerView();
@@ -720,6 +725,12 @@ async function handlePowerCommand(action) {
 function bindGlobalEvents() {
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.nav));
+  });
+
+  ['view-settings', 'view-docker'].forEach((overlayId) => {
+    document.getElementById(overlayId)?.addEventListener('click', (e) => {
+      if (e.target.id === overlayId) switchView('dashboard');
+    });
   });
 
   document.getElementById('modal-close').addEventListener('click', closeModal);

@@ -76,7 +76,6 @@ export const TRANSLATIONS = {
 
     // File Manager
     fm_title: 'Berkas',
-    fm_home: 'Beranda',
     fm_user_folders: 'Folder Pengguna',
     fm_no_external: 'Tidak ada perangkat USB/eksternal',
     fm_mount: 'Pasang',
@@ -325,7 +324,6 @@ export const TRANSLATIONS = {
 
     // File Manager
     fm_title: 'Files',
-    fm_home: 'Home',
     fm_user_folders: 'User Folders',
     fm_no_external: 'No USB / external devices',
     fm_mount: 'Mount',

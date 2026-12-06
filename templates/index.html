@@ -208,7 +208,7 @@
     </section>
 
     <!-- VIEW 2: FULL-SCREEN FILE MANAGER WINDOW -->
-    <section id="view-files" class="view-section">
+    <section id="view-files" class="view-files-layer">
       <div class="zfiles-window fullscreen" id="fm-dropzone">
         <aside class="zfiles-sidebar">
           <div class="zfiles-brand-row">
@@ -256,7 +256,6 @@
           <!-- Top Bar with CasaOS-style Breadcrumb Path & Windows Close (X) -->
           <div class="zfiles-topbar">
             <div class="zfiles-topbar-left">
-              <button id="btn-fm-home" class="zfiles-home-btn" data-i18n="fm_home">Beranda</button>
               <div id="fm-breadcrumbs" class="zfiles-breadcrumbs"></div>
             </div>
 
@@ -271,7 +270,7 @@
                 <button id="btn-fm-new-folder" class="zfiles-icon-btn" title="Buat Folder">📁</button>
                 <button id="btn-fm-new-file" class="zfiles-icon-btn" title="Buat Berkas">📄</button>
                 <label id="fm-topbar-import-lbl" class="zfiles-import-btn">
-                  <span>⇪ <span data-i18n="fm_import">Import</span></span>
+                  <span data-i18n="fm_import">Unggah</span>
                   <input id="fm-upload-input" type="file" multiple hidden />
                 </label>
                 <button id="btn-fm-view-toggle" class="zfiles-icon-btn" title="Grid / List">⊞</button>
@@ -337,8 +336,8 @@
       </div>
     </section>
 
-    <!-- VIEW 3: DOCKER MANAGER -->
-    <section id="view-docker" class="view-section">
+    <!-- VIEW 3: DOCKER MANAGER (Overlay over Homescreen) -->
+    <section id="view-docker" class="view-overlay">
       <div class="glass-card panel-window">
         <div class="page-head">
           <div>
@@ -381,8 +380,8 @@
       </div>
     </section>
 
-    <!-- VIEW 4: SYSTEM SETTING -->
-    <section id="view-settings" class="view-section">
+    <!-- VIEW 4: SYSTEM SETTING (Overlay over Homescreen) -->
+    <section id="view-settings" class="view-overlay">
       <div class="glass-card panel-window">
         <div class="page-head">
           <div>
