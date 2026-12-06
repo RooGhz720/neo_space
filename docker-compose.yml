@@ -1,0 +1,19 @@
+services:
+  neospace:
+    build: .
+    container_name: neospace
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - CASALITE_PORT=${CASALITE_PORT:-8080}
+      - CASALITE_DATA_DIR=/app/data
+      - CASALITE_STORAGE_ROOTS=/storage:/mnt:/media
+    volumes:
+      - ./data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /mnt:/mnt
+      - /media:/media
+      - ./data/storage:/storage

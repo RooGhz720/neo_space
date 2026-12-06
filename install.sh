@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# NeoSpace Easy Installer untuk Semua Linux (Dioptimalkan untuk Debian Bookworm ARM / STB HG680P)
+#
+# Pemasangan langsung dari GitHub (One-Liner):
+#   curl -fsSL https://raw.githubusercontent.com/<GITHUB_USER>/<REPO>/main/install.sh | sudo bash
+#
+# Atau dari folder lokal hasil git clone:
+#   sudo bash install.sh
+#
+# Opsi lain:
+#   sudo bash install.sh --uninstall
+
+# Ganti dengan username/repo GitHub Anda setelah di-upload:
+NEOSPACE_REPO="${NEOSPACE_REPO:-YOUR_GITHUB_USER/neospace}"
+NEOSPACE_BRANCH="${NEOSPACE_BRANCH:-main}"
+
+APP_NAME="neospace"
+APP_DIR="/opt/neospace"
+ENV_FILE="${APP_DIR}/.env"
+PORT="${CASALITE_PORT:-8080}"
+ARCH="$(uname -m)"
+
+SCRIPT_PATH="${BASH_SOURCE[0]:-}"
+if [[ -n "${SCRIPT_PATH}" && -f "${SCRIPT_PATH}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd)"
+else
+  SCRIPT_DIR=""
+fi
+
+if [[ $EUID -ne 0 ]]; then
+  echo "[!] Jalankan script ini sebagai root (gunakan sudo)."
+  exit 1
+fi
+
+if [[ "${1:-}" == "--uninstall" ]]; then
+  echo "[*] Menghapus NeoSpace..."
+  systemctl disable --now "${APP_NAME}" >/dev/null 2>&1 || true
+  rm -f "/etc/systemd/system/${APP_NAME}.service"
+  rm -f "/usr/local/bin/${APP_NAME}"
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  read -r -p "Hapus juga data konfigurasi di ${APP_DIR}/data? [y/N]: " DEL_DATA </dev/tty || DEL_DATA="n"
+  if [[ "${DEL_DATA,,}" == "y" ]]; then
+    rm -rf "${APP_DIR}"
+  else
+    find "${APP_DIR}" -mindepth 1 -maxdepth 1 ! -name 'data' ! -name '.env' -exec rm -rf {} + 2>/dev/null || true
+  fi
+  echo "[✓] NeoSpace berhasil dihapus."
+  exit 0
+fi
+
+echo "=================================================="
+echo " NeoSpace Installer (Arch: ${ARCH})"
+echo "=================================================="
+
+detect_pkg_mgr() {
+  if command -v apt-get >/dev/null 2>&1; then echo "apt"
+  elif command -v dnf >/dev/null 2>&1; then echo "dnf"
+  elif command -v yum >/dev/null 2>&1; then echo "yum"
+  elif command -v pacman >/dev/null 2>&1; then echo "pacman"
+  elif command -v apk >/dev/null 2>&1; then echo "apk"
+  else echo "unknown"
+  fi
+}
+
+PKG_MGR="$(detect_pkg_mgr)"
+echo "[1/6] Memasang dependensi sistem (${PKG_MGR})..."
+
+case "${PKG_MGR}" in
+  apt)
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -y
+    # Pada Debian Bookworm (arm64/armhf/amd64), gunakan paket biner APT agar tidak compile Rust/C di STB
+    apt-get install -y --no-install-recommends \
+      python3 python3-venv python3-pip \
+      python3-flask python3-psutil python3-yaml python3-jwt python3-bcrypt python3-pil \
+      samba samba-common-bin curl tar ca-certificates util-linux
+    apt-get install -y --no-install-recommends python3-waitress || true
+    ;;
+  dnf|yum)
+    "${PKG_MGR}" install -y python3 python3-pip samba samba-common-tools curl tar util-linux
+    ;;
+  pacman)
+    pacman -Sy --noconfirm python python-pip samba curl tar util-linux
+    ;;
+  apk)
+    apk add --no-cache python3 py3-pip samba curl tar util-linux
+    ;;
+  *)
+    echo "[!] Package manager tidak dikenali. Pastikan python3, pip, curl, tar, samba, dan docker tersedia."
+    ;;
+esac
+
+echo "[2/6] Memeriksa Docker Engine & Compose..."
+if ! command -v docker >/dev/null 2>&1; then
+  echo "[*] Memasang Docker..."
+  if [[ "${PKG_MGR}" == "apt" ]]; then
+    curl -fsSL https://get.docker.com | sh || apt-get install -y docker.io docker-compose-plugin || apt-get install -y docker.io docker-compose
+  elif [[ "${PKG_MGR}" == "pacman" ]]; then
+    pacman -S --noconfirm docker docker-compose
+  elif [[ "${PKG_MGR}" == "dnf" ]]; then
+    dnf install -y docker docker-compose || curl -fsSL https://get.docker.com | sh
+  else
+    curl -fsSL https://get.docker.com | sh || true
+  fi
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl enable --now smbd docker >/dev/null 2>&1 || true
+fi
+
+TMP_CLONE=""
+cleanup_tmp() {
+  if [[ -n "${TMP_CLONE}" && -d "${TMP_CLONE}" ]]; then
+    rm -rf "${TMP_CLONE}"
+  fi
+}
+trap cleanup_tmp EXIT
+
+# Tentukan sumber file: lokal atau unduh langsung dari GitHub
+if [[ -n "${SCRIPT_DIR}" && -f "${SCRIPT_DIR}/app.py" && -f "${SCRIPT_DIR}/requirements.txt" ]]; then
+  SRC_DIR="${SCRIPT_DIR}"
+else
+  if [[ "${NEOSPACE_REPO}" == "YOUR_GITHUB_USER/neospace" ]]; then
+    echo "[!] Atur NEOSPACE_REPO terlebih dahulu (contoh: NEOSPACE_REPO=username/repo curl -fsSL ... | sudo bash)"
+    exit 1
+  fi
+  echo "[*] Mengunduh NeoSpace dari GitHub (${NEOSPACE_REPO}@${NEOSPACE_BRANCH})..."
+  TMP_CLONE="$(mktemp -d /tmp/neospace-src.XXXXXX)"
+  TAR_URL="https://github.com/${NEOSPACE_REPO}/archive/refs/heads/${NEOSPACE_BRANCH}.tar.gz"
+  curl -fsSL "${TAR_URL}" | tar -xz -C "${TMP_CLONE}" --strip-components=1
+  SRC_DIR="${TMP_CLONE}"
+fi
+
+echo "[3/6] Menyalin NeoSpace ke ${APP_DIR}..."
+mkdir -p "${APP_DIR}" "${APP_DIR}/data"
+if [[ "${SRC_DIR}" != "${APP_DIR}" ]]; then
+  tar -C "${SRC_DIR}" --exclude='./data' --exclude='./.env' --exclude='./venv' --exclude='./__pycache__' --exclude='./.git' -cf - . | tar -C "${APP_DIR}" -xf -
+fi
+
+if [[ ! -f "${ENV_FILE}" ]]; then
+  if [[ -f "${APP_DIR}/.env.example" ]]; then
+    cp "${APP_DIR}/.env.example" "${ENV_FILE}"
+    sed -i "s/^CASALITE_PORT=.*/CASALITE_PORT=${PORT}/" "${ENV_FILE}"
+  else
+    cat >"${ENV_FILE}" <<EOF
+CASALITE_HOST=0.0.0.0
+CASALITE_PORT=${PORT}
+CASALITE_DATA_DIR=${APP_DIR}/data
+DOCKER_SOCKET=/var/run/docker.sock
+EOF
+  fi
+fi
+
+echo "[4/6] Menyiapkan Python virtual environment (--system-site-packages)..."
+python3 -m venv --system-site-packages "${APP_DIR}/venv"
+if ! "${APP_DIR}/venv/bin/python" -c "import flask, psutil, yaml, jwt, bcrypt, PIL, waitress" >/dev/null 2>&1; then
+  "${APP_DIR}/venv/bin/pip" install --prefer-binary --no-cache-dir -r "${APP_DIR}/requirements.txt"
+fi
+
+echo "[5/6] Membuat service systemd & perintah CLI '${APP_NAME}'..."
+if command -v systemctl >/dev/null 2>&1; then
+  cat >"/etc/systemd/system/${APP_NAME}.service" <<EOF
+[Unit]
+Description=NeoSpace - Personal NAS & Docker Panel
+After=network.target docker.service smbd.service
+Wants=docker.service smbd.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${APP_DIR}
+EnvironmentFile=${ENV_FILE}
+ExecStart=${APP_DIR}/venv/bin/python ${APP_DIR}/app.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  systemctl daemon-reload
+  systemctl enable --now "${APP_NAME}"
+  systemctl restart "${APP_NAME}" || true
+fi
+
+cat >"/usr/local/bin/${APP_NAME}" <<EOF
+#!/usr/bin/env bash
+case "\${1:-status}" in
+  start|stop|restart|status) systemctl "\${1:-status}" ${APP_NAME} ;;
+  logs) journalctl -u ${APP_NAME} -f -n 100 ;;
+  env) \${EDITOR:-nano} ${ENV_FILE} && systemctl restart ${APP_NAME} ;;
+  update) NEOSPACE_REPO="${NEOSPACE_REPO}" NEOSPACE_BRANCH="${NEOSPACE_BRANCH}" curl -fsSL "https://raw.githubusercontent.com/${NEOSPACE_REPO}/${NEOSPACE_BRANCH}/install.sh" | bash ;;
+  uninstall) bash ${APP_DIR}/install.sh --uninstall ;;
+  *) echo "Penggunaan: ${APP_NAME} {start|stop|restart|status|logs|env|update|uninstall}" ;;
+esac
+EOF
+chmod +x "/usr/local/bin/${APP_NAME}"
+
+echo "[6/6] Selesai!"
+IP_ADDR=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "127.0.0.1")
+echo ""
+echo "=================================================="
+echo " NeoSpace berhasil dipasang!"
+echo " URL Panel     : http://${IP_ADDR}:${PORT}"
+echo " Login Default : Majalengka / 24434"
+echo " Config Env    : ${ENV_FILE}"
+echo " CLI Kontrol   : neospace {status|restart|logs|env|update|uninstall}"
+echo "=================================================="

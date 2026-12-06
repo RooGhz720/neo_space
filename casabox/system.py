@@ -1,0 +1,380 @@
+"""System, Weather, & Armbian STB hardware telemetry helpers."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import socket
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import psutil
+
+_NET_LOCK_STATE: dict[str, float] = {
+    "ts": 0.0,
+    "sent": 0.0,
+    "recv": 0.0,
+    "up_bps": 0.0,
+    "down_bps": 0.0,
+}
+
+_WEATHER_CACHE: dict[str, Any] = {
+    "ts": 0.0,
+    "city": "",
+    "data": None,
+}
+
+_WMO_CODE_MAP = {
+    0: ("Cerah", "☀️"),
+    1: ("Cerah Berawan", "🌤️"),
+    2: ("Berawan Sebagian", "⛅"),
+    3: ("Mendung", "☁️"),
+    45: ("Berkabut", "🌫️"),
+    48: ("Berkabut", "🌫️"),
+    51: ("Gerimis Ringan", "🌦️"),
+    53: ("Gerimis", "🌦️"),
+    55: ("Gerimis Lebat", "🌧️"),
+    61: ("Hujan Ringan", "🌦️"),
+    63: ("Hujan Sedang", "🌧️"),
+    65: ("Hujan Lebat", "🌧️"),
+    80: ("Hujan Lokal", "🌦️"),
+    81: ("Hujan Deras", "🌧️"),
+    95: ("Hujan Petir", "⛈️"),
+}
+
+
+def get_primary_ip() -> str:
+    """Best-effort detection of the primary LAN IPv4 address."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(0.5)
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        sock.close()
+        return ip
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return "127.0.0.1"
+
+
+def read_soc_temperature() -> float | None:
+    """Read SoC/CPU temperature in Celsius (supports Armbian /sys/class/thermal)."""
+    thermal_base = Path("/sys/class/thermal")
+    if thermal_base.exists():
+        for zone in sorted(thermal_base.glob("thermal_zone*/temp")):
+            try:
+                raw = zone.read_text(encoding="utf-8").strip()
+                val = float(raw)
+                if val > 200:
+                    val /= 1000.0
+                if 0 < val < 150:
+                    return round(val, 1)
+            except (OSError, ValueError):
+                continue
+
+    if hasattr(psutil, "sensors_temperatures"):
+        try:
+            temps = psutil.sensors_temperatures()
+            for entries in (temps or {}).values():
+                for entry in entries:
+                    if entry.current and 0 < entry.current < 150:
+                        return round(float(entry.current), 1)
+        except Exception:
+            pass
+    return None
+
+
+def _compute_network_rates() -> dict[str, Any]:
+    now = time.monotonic()
+    counters = psutil.net_io_counters()
+    sent = float(counters.bytes_sent)
+    recv = float(counters.bytes_recv)
+
+    prev_ts = _NET_LOCK_STATE["ts"]
+    if prev_ts > 0 and now > prev_ts:
+        dt_sec = now - prev_ts
+        up_bps = max(0.0, (sent - _NET_LOCK_STATE["sent"]) / dt_sec)
+        down_bps = max(0.0, (recv - _NET_LOCK_STATE["recv"]) / dt_sec)
+    else:
+        up_bps = 0.0
+        down_bps = 0.0
+
+    _NET_LOCK_STATE.update(
+        {"ts": now, "sent": sent, "recv": recv, "up_bps": up_bps, "down_bps": down_bps}
+    )
+
+    # Detect primary active interface name
+    iface = "eth0"
+    try:
+        stats = psutil.net_if_stats()
+        for name, st in stats.items():
+            if st.isup and not name.lower().startswith(("lo", "docker", "veth", "br-")):
+                iface = name
+                break
+    except Exception:
+        pass
+
+    return {
+        "interface": iface,
+        "bytes_sent": int(sent),
+        "bytes_recv": int(recv),
+        "up_bps": round(up_bps, 1),
+        "down_bps": round(down_bps, 1),
+    }
+
+
+def _lsblk_mount_metadata() -> dict[str, dict[str, Any]]:
+    """Map mountpoint -> {label, model, tran, rm} via lsblk on Linux."""
+    if os.name == "nt" or not shutil.which("lsblk"):
+        return {}
+    try:
+        res = subprocess.run(
+            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,LABEL,MODEL,TRAN,RM"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return {}
+        data = json.loads(res.stdout)
+    except Exception:
+        return {}
+
+    mount_map: dict[str, dict[str, Any]] = {}
+
+    def _walk(nodes: list[dict[str, Any]], parent_meta: dict[str, Any]) -> None:
+        for node in nodes:
+            cur_meta = {
+                "model": node.get("model") or parent_meta.get("model") or "",
+                "tran": (node.get("tran") or parent_meta.get("tran") or "").lower(),
+                "rm": bool(node.get("rm") or parent_meta.get("rm")),
+                "label": node.get("label") or "",
+                "name": node.get("name") or "",
+            }
+            mp = node.get("mountpoint")
+            if mp:
+                mount_map[mp] = cur_meta
+            if node.get("children"):
+                _walk(node["children"], cur_meta)
+
+    _walk(data.get("blockdevices", []), {})
+    return mount_map
+
+
+def list_storage_disks() -> list[dict[str, Any]]:
+    """Return mounted filesystems classified as internal or external attachment."""
+    disks: list[dict[str, Any]] = []
+    seen_mounts: set[str] = set()
+    ignored_fs = {"squashfs", "tmpfs", "devtmpfs", "overlay", "proc", "sysfs", "cgroup2"}
+    lsblk_meta = _lsblk_mount_metadata()
+
+    for part in psutil.disk_partitions(all=False):
+        if part.fstype.lower() in ignored_fs:
+            continue
+        if part.mountpoint in seen_mounts:
+            continue
+        if os.name != "nt" and any(
+            part.mountpoint.startswith(prefix)
+            for prefix in ("/snap", "/boot", "/var/lib/docker")
+        ):
+            continue
+        try:
+            usage = psutil.disk_usage(part.mountpoint)
+        except OSError:
+            continue
+        seen_mounts.add(part.mountpoint)
+
+        meta = lsblk_meta.get(part.mountpoint, {})
+        if os.name == "nt":
+            is_ext = "removable" in (part.opts or "").lower() or (
+                not part.mountpoint.upper().startswith("C:")
+            )
+            label = f"Drive {part.mountpoint.rstrip(chr(92))}"
+        else:
+            is_ext = (
+                meta.get("tran") == "usb"
+                or bool(meta.get("rm"))
+                or part.mountpoint.startswith(("/mnt/", "/media/"))
+            )
+            label = meta.get("label") or meta.get("model") or (
+                "Internal Storage" if part.mountpoint == "/" else Path(part.mountpoint).name
+            )
+
+        disks.append(
+            {
+                "name": str(label).strip() or part.mountpoint,
+                "device": part.device,
+                "mountpoint": part.mountpoint,
+                "fstype": part.fstype,
+                "kind": "external" if is_ext else "internal",
+                "healthy": True,
+                "total": usage.total,
+                "used": usage.used,
+                "free": usage.free,
+                "percent": round(usage.percent, 1),
+            }
+        )
+
+    disks.sort(key=lambda d: (0 if d["kind"] == "internal" else 1, d["mountpoint"]))
+    return disks
+
+
+def get_weather_info(city: str = "Jakarta", lat: float = -6.2088, lon: float = 106.8456) -> dict[str, Any]:
+    """Fetch current weather via Open-Meteo (cached 30m) with safe offline fallback."""
+    now = time.monotonic()
+    clean_city = (city or "Jakarta").strip()
+    if (
+        _WEATHER_CACHE["data"] is not None
+        and _WEATHER_CACHE["city"].lower() == clean_city.lower()
+        and (now - _WEATHER_CACHE["ts"]) < 1800
+    ):
+        return _WEATHER_CACHE["data"]
+
+    try:
+        # Resolve coordinates by city name if changed
+        target_lat, target_lon, resolved_name = lat, lon, clean_city
+        if clean_city.lower() != "jakarta":
+            geo_q = urllib.parse.urlencode({"name": clean_city, "count": 1, "language": "id", "format": "json"})
+            with urllib.request.urlopen(
+                f"https://geocoding-api.open-meteo.com/v1/search?{geo_q}", timeout=2.5
+            ) as resp:
+                geo = json.loads(resp.read().decode("utf-8"))
+                results = geo.get("results") or []
+                if results:
+                    target_lat = results[0]["latitude"]
+                    target_lon = results[0]["longitude"]
+                    resolved_name = results[0].get("name") or clean_city
+
+        wx_q = urllib.parse.urlencode(
+            {
+                "latitude": target_lat,
+                "longitude": target_lon,
+                "current": "temperature_2m,weather_code",
+                "timezone": "auto",
+            }
+        )
+        with urllib.request.urlopen(
+            f"https://api.open-meteo.com/v1/forecast?{wx_q}", timeout=2.5
+        ) as resp:
+            wx = json.loads(resp.read().decode("utf-8"))
+            cur = wx.get("current", {})
+            code = int(cur.get("weather_code", 0))
+            desc, icon = _WMO_CODE_MAP.get(code, ("Cerah Berawan", "🌤️"))
+            result = {
+                "available": True,
+                "city": resolved_name,
+                "temp_c": round(float(cur.get("temperature_2m", 0)), 1),
+                "condition": desc,
+                "icon": icon,
+            }
+            _WEATHER_CACHE.update({"ts": now, "city": clean_city, "data": result})
+            return result
+    except Exception:
+        return {
+            "available": False,
+            "city": clean_city,
+            "temp_c": None,
+            "condition": "Lokal",
+            "icon": "🌤️",
+        }
+
+
+def get_system_overview() -> dict[str, Any]:
+    """Collect lightweight telemetry for the dashboard."""
+    cpu_percent = psutil.cpu_percent(interval=0.1)
+    mem = psutil.virtual_memory()
+    swap = psutil.swap_memory()
+    uptime_seconds = max(0, int(time.time() - psutil.boot_time()))
+    disks = list_storage_disks()
+
+    total_storage = sum(d["total"] for d in disks) if disks else 0
+    used_storage = sum(d["used"] for d in disks) if disks else 0
+
+    return {
+        "hostname": platform.node(),
+        "os": f"{platform.system()} {platform.release()}",
+        "arch": platform.machine(),
+        "ip_address": get_primary_ip(),
+        "uptime_seconds": uptime_seconds,
+        "cpu": {
+            "percent": round(cpu_percent, 1),
+            "cores": psutil.cpu_count(logical=True) or 1,
+            "temp_c": read_soc_temperature(),
+        },
+        "memory": {
+            "total": mem.total,
+            "used": mem.used,
+            "available": mem.available,
+            "percent": round(mem.percent, 1),
+        },
+        "swap": {
+            "total": swap.total,
+            "used": swap.used,
+            "percent": round(swap.percent, 1),
+            "active": swap.total > 0,
+        },
+        "storage": {
+            "total": total_storage,
+            "used": used_storage,
+            "percent": round((used_storage / total_storage * 100), 1) if total_storage else 0.0,
+            "disks": disks,
+        },
+        "network": _compute_network_rates(),
+    }
+
+
+def get_bing_wallpaper(pick_index: int | None = None) -> dict[str, Any]:
+    """Fetch a Bing daily wallpaper from the last 8 days, with offline fallback."""
+    import random
+
+    idx = pick_index if pick_index is not None else random.randint(0, 7)
+    idx = max(0, min(7, int(idx)))
+    try:
+        api_url = f"https://www.bing.com/HPImageArchive.aspx?format=js&idx={idx}&n=1&mkt=en-US"
+        req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        images = data.get("images") or []
+        if images:
+            rel = images[0].get("url", "")
+            full_url = f"https://www.bing.com{rel}" if rel.startswith("/") else rel
+            return {
+                "ok": True,
+                "source": "bing",
+                "url": full_url,
+                "title": images[0].get("title") or images[0].get("copyright") or "Bing Wallpaper",
+            }
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "source": "builtin",
+        "url": "/static/wallpapers/aurora-glass.svg",
+        "title": "Mountain Horizon",
+    }
+
+
+def trigger_power_action(action: str) -> dict[str, Any]:
+    """Trigger system reboot or poweroff on Linux Armbian STB (safe notice on Windows)."""
+    if action not in {"reboot", "poweroff"}:
+        raise ValueError("Aksi daya tidak dikenal.")
+    if os.name == "nt":
+        return {
+            "executed": False,
+            "preview": True,
+            "message": f"Mode preview Windows: perintah '{action}' hanya dieksekusi di Armbian Linux.",
+        }
+    cmd = ["systemctl", action] if shutil.which("systemctl") else [action]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or f"Gagal menjalankan {action}.")
+    return {"executed": True, "preview": False, "message": f"Perintah {action} dikirim ke STB."}

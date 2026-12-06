@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeoSpace — Personal NAS &amp; Docker</title>
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <!-- Dynamic Wallpaper Layer -->
+  <div id="wallpaper-bg" class="wallpaper-bg"></div>
+  <div id="wallpaper-overlay" class="wallpaper-overlay"></div>
+
+  <!-- Auth / Login Screen -->
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card glass-card">
+      <div class="brand-badge">
+        <span class="brand-logo-icon">N</span>
+        <div>
+          <h1>NeoSpace</h1>
+        </div>
+      </div>
+
+      <form id="auth-form" class="stack-form">
+        <div class="form-group">
+          <label for="auth-username" data-i18n="login_username">Username</label>
+          <input id="auth-username" type="text" data-i18n-placeholder="login_username" placeholder="Username" autocomplete="username" required />
+        </div>
+        <div class="form-group">
+          <label for="auth-password" data-i18n="login_password">Password</label>
+          <input id="auth-password" type="password" data-i18n-placeholder="login_password" placeholder="Password" autocomplete="current-password" required />
+        </div>
+        <div id="auth-confirm-group" class="form-group hidden">
+          <label for="auth-password-confirm" data-i18n="login_confirm">Konfirmasi Password</label>
+          <input id="auth-password-confirm" type="password" data-i18n-placeholder="login_confirm" placeholder="Konfirmasi Password" autocomplete="new-password" />
+        </div>
+        <div id="auth-error" class="form-error hidden"></div>
+        <button id="auth-submit-btn" type="submit" class="btn btn-primary btn-block" data-i18n="login_btn">Masuk</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Desktop / Homescreen Shell -->
+  <div id="app-shell" class="desktop-shell hidden">
+
+    <!-- VIEW 1: HOMESCREEN -->
+    <section id="view-dashboard" class="view-section active">
+      <div class="home-layout">
+        <!-- LEFT WIDGET COLUMN -->
+        <aside class="home-left-col">
+          <!-- Kotak Pertama: Jam, Tanggal, Weather, Greeting -->
+          <div id="widget-clock" class="glass-card widget-clock-card">
+            <div class="clock-top-row">
+              <div>
+                <div class="clock-big" id="clock-time">00:00</div>
+                <div class="clock-date-line" id="clock-date">...</div>
+              </div>
+              <div class="weather-pill" id="weather-box" title="Weather">
+                <span id="weather-icon">🌤️</span>
+                <div>
+                  <div class="weather-temp" id="weather-temp">--°C</div>
+                  <div class="weather-city" id="weather-city">-</div>
+                </div>
+              </div>
+            </div>
+            <div class="clock-greeting-row">
+              <span id="clock-greeting">Selamat Malam</span>
+              <span class="muted" id="clock-user-name">Aghisna</span>
+            </div>
+          </div>
+
+          <!-- Kotak Kedua: Storage (tanpa ikon file manager di kanan, scrollable > 4) -->
+          <div id="widget-storage" class="glass-card widget-box">
+            <div class="widget-head">
+              <span data-i18n="storage_title">Storage</span>
+            </div>
+            <div id="home-storage-list" class="storage-cards-stack">
+              <div class="muted" data-i18n="storage_loading">Memuat penyimpanan...</div>
+            </div>
+          </div>
+
+          <!-- Kotak Ketiga: System Status (Uptime : xxx, CPU, Suhu, RAM, Swap jika ada, Net Status tanpa grafik) -->
+          <div id="widget-system" class="glass-card widget-box">
+            <div class="widget-head">
+              <span data-i18n="sys_status">System status</span>
+              <span class="uptime-badge" id="clock-uptime">Uptime : -</span>
+            </div>
+
+            <div class="gauges-row">
+              <div class="gauge-item">
+                <div class="ring-wrap">
+                  <svg class="ring-svg" viewBox="0 0 76 76">
+                    <circle class="ring-track" cx="38" cy="38" r="31"></circle>
+                    <circle class="ring-prog ring-cpu" id="ring-cpu" cx="38" cy="38" r="31"></circle>
+                  </svg>
+                  <div class="ring-label" id="stat-cpu">0%</div>
+                </div>
+                <div class="gauge-title">CPU</div>
+                <div class="gauge-sub" id="stat-temp">-</div>
+              </div>
+
+              <div class="gauge-item">
+                <div class="ring-wrap">
+                  <svg class="ring-svg" viewBox="0 0 76 76">
+                    <circle class="ring-track" cx="38" cy="38" r="31"></circle>
+                    <circle class="ring-prog ring-ram" id="ring-ram" cx="38" cy="38" r="31"></circle>
+                  </svg>
+                  <div class="ring-label" id="stat-ram">0%</div>
+                </div>
+                <div class="gauge-title">RAM</div>
+                <div class="gauge-sub" id="stat-ram-detail">0 / 0 GB</div>
+              </div>
+            </div>
+
+            <!-- Swap (tampil otomatis hanya jika swap aktif) -->
+            <div id="swap-row" class="swap-row hidden">
+              <div class="swap-head">
+                <span>Swap</span>
+                <span id="stat-swap">0%</span>
+              </div>
+              <div class="mini-bar-track"><div id="bar-swap" class="mini-bar-fill swap-fill"></div></div>
+              <small class="muted" id="stat-swap-detail">0 / 0 MB</small>
+            </div>
+
+            <!-- Network status tanpa grafik -->
+            <div class="net-clean-box">
+              <div class="net-clean-head">
+                <span data-i18n="sys_net_status">Network status</span>
+                <span class="muted" id="stat-net-iface">eth0</span>
+              </div>
+              <div class="net-clean-metrics">
+                <div class="net-metric">
+                  <span class="net-arrow down">↓</span>
+                  <span id="stat-net-down">0 B/s</span>
+                </div>
+                <div class="net-metric">
+                  <span class="net-arrow up">↑</span>
+                  <span id="stat-net-up">0 B/s</span>
+                </div>
+              </div>
+              <div class="net-ip-sub" id="top-host-ip">-</div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- RIGHT MAIN AREA: App Drawer Top-Aligned -->
+        <main class="home-right-col">
+          <div class="app-drawer-section">
+            <div class="app-drawer-header">
+              <h2 data-i18n="app_title">App</h2>
+            </div>
+
+            <!-- App Drawer Grid: Files (no green dot) + Installed Docker Apps (with green/gray dot) + (+) -->
+            <div id="dash-apps-grid" class="zima-app-grid"></div>
+          </div>
+        </main>
+      </div>
+
+      <!-- BOTTOM-RIGHT USER & SYSTEM DOCK -->
+      <div class="user-dock-wrap" id="user-dock-wrap">
+        <div id="user-dock-menu" class="glass-card user-dock-menu hidden">
+          <div class="dock-user-header">
+            <div class="dock-avatar-box" id="dock-menu-avatar">A</div>
+            <div style="min-width:0;flex:1">
+              <div class="dock-username" id="dock-display-name">Aghisna</div>
+            </div>
+          </div>
+          <div class="dock-divider"></div>
+          <button class="dock-menu-item" id="dock-btn-settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span data-i18n="dock_sys_setting">System Setting</span>
+          </button>
+          <button class="dock-menu-item" id="dock-btn-password">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span data-i18n="dock_change_pass">Ganti Password</span>
+          </button>
+          <button class="dock-menu-item" id="dock-btn-docker">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span data-i18n="dock_docker_mgr">Manajemen Docker</span>
+          </button>
+          <div class="dock-divider"></div>
+          <button class="dock-menu-item" id="dock-btn-restart">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span data-i18n="dock_restart">Restart</span>
+          </button>
+          <button class="dock-menu-item danger" id="dock-btn-poweroff">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+            <span data-i18n="dock_poweroff">Poweroff</span>
+          </button>
+          <button class="dock-menu-item" id="btn-logout">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span data-i18n="dock_logout">Logout</span>
+          </button>
+        </div>
+
+        <button id="btn-user-dock-toggle" class="glass-card user-dock-trigger" title="Profil &amp; Pengaturan">
+          <span class="dock-avatar-box" id="dock-trigger-avatar">A</span>
+          <span class="dock-trigger-name" id="dock-trigger-name">Aghisna</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- VIEW 2: FULL-SCREEN FILE MANAGER WINDOW -->
+    <section id="view-files" class="view-section">
+      <div class="zfiles-window fullscreen" id="fm-dropzone">
+        <aside class="zfiles-sidebar">
+          <div class="zfiles-brand-row">
+            <div class="zfiles-title-wrap">
+              <span class="zfiles-logo-svg">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              </span>
+              <h2 data-i18n="fm_title">Files</h2>
+            </div>
+          </div>
+
+          <div class="zfiles-search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="fm-search-input" type="text" data-i18n-placeholder="fm_search" placeholder="Cari" />
+          </div>
+
+          <div class="zfiles-nav-group">
+            <button class="zfiles-nav-item" id="btn-fm-shared-smb">
+              <span class="zfiles-nav-ico">⇄</span>
+              <span data-i18n="fm_shared_smb">Shared (SMB)</span>
+            </button>
+            <div id="fm-smb-quick-list" class="zfiles-nav-group"></div>
+          </div>
+
+          <div class="zfiles-group-label" data-i18n="fm_starred">Starred</div>
+          <div id="fm-starred-list" class="zfiles-nav-group">
+            <div class="zfiles-muted-empty" data-i18n="fm_starred_empty">Klik ☆ untuk tambah favorit</div>
+          </div>
+
+          <div class="zfiles-group-label" data-i18n="fm_storage">Storage</div>
+          <div id="fm-roots-list" class="zfiles-nav-group"></div>
+
+          <div class="zfiles-group-label" data-i18n="fm_cloud">Cloud Storage</div>
+          <div id="fm-cloud-list" class="zfiles-nav-group"></div>
+
+          <div class="zfiles-sidebar-bottom">
+            <button id="btn-fm-add-cloud" class="zfiles-add-storage-btn" data-i18n="fm_add_cloud">+ Tambah Cloud Storage</button>
+          </div>
+        </aside>
+
+        <div class="zfiles-main">
+          <!-- Top Bar with Windows-style Close (X) at far top-right -->
+          <div class="zfiles-topbar">
+            <div class="zfiles-topbar-left">
+              <button id="btn-fm-back" class="zfiles-icon-btn" title="Back">‹</button>
+              <button id="btn-fm-up" class="zfiles-icon-btn" title="Up">↑</button>
+              <div class="zfiles-folder-heading">
+                <h3 id="fm-current-title">Storage</h3>
+                <span id="fm-item-count" class="zfiles-count">0 items</span>
+              </div>
+            </div>
+
+            <div class="zfiles-topbar-right">
+              <div id="fm-file-actions-bar" class="zfiles-actions-cluster">
+                <button id="btn-fm-star-current" class="zfiles-icon-btn" title="Star">☆</button>
+              <select id="fm-sort-select" class="zfiles-select">
+                  <option value="name" data-i18n="fm_sort_name">Nama</option>
+                  <option value="size" data-i18n="fm_sort_size">Ukuran</option>
+                  <option value="mtime" data-i18n="fm_sort_newest">Terbaru</option>
+                </select>
+                <button id="btn-fm-new-folder" class="zfiles-icon-btn" title="Buat Folder">📁</button>
+                <button id="btn-fm-new-file" class="zfiles-icon-btn" title="Buat Berkas">📄</button>
+                <label id="fm-topbar-import-lbl" class="zfiles-import-btn">
+                  <span>⇪ <span data-i18n="fm_import">Import</span></span>
+                  <input id="fm-upload-input" type="file" multiple hidden />
+                </label>
+                <button id="btn-fm-view-toggle" class="zfiles-icon-btn" title="Grid / List">⊞</button>
+              </div>
+              <!-- Windows-style Close button at top-right corner -->
+              <button class="zfiles-win-close" data-nav="dashboard" title="Close">✕</button>
+            </div>
+          </div>
+
+          <div id="fm-selection-bar" class="zfiles-selection-bar hidden">
+            <span id="fm-selection-count">0</span>
+            <div class="zfiles-selection-actions">
+              <button id="btn-fm-bulk-download" class="zfiles-btn" data-i18n="fm_dl_zip">Download ZIP</button>
+              <button id="btn-fm-bulk-copy" class="zfiles-btn" data-i18n="fm_copy">Salin</button>
+              <button id="btn-fm-bulk-move" class="zfiles-btn" data-i18n="fm_move">Pindah</button>
+              <button id="btn-fm-bulk-zip" class="zfiles-btn" data-i18n="fm_compress">Kompres</button>
+              <button id="btn-fm-bulk-delete" class="zfiles-btn danger" data-i18n="fm_delete">Hapus</button>
+              <button id="btn-fm-bulk-clear" class="zfiles-btn" data-i18n="fm_cancel">Batal</button>
+            </div>
+          </div>
+
+          <div id="fm-upload-progress" class="zfiles-upload-progress hidden">
+            <div class="zfiles-upload-info">
+              <span id="fm-upload-label">Uploading...</span>
+              <span id="fm-upload-pct">0%</span>
+            </div>
+            <div class="mini-bar-track light"><div id="fm-upload-bar" class="mini-bar-fill blue-fill"></div></div>
+          </div>
+
+          <div id="fm-drag-overlay" class="zfiles-drag-overlay hidden">
+            <div data-i18n="fm_drop_hint">Lepas berkas di sini untuk diunggah ke folder ini</div>
+          </div>
+
+          <div id="fm-items-container" class="zfiles-items grid-mode"></div>
+
+          <div id="fm-smb-panel" class="zfiles-smb-panel hidden">
+            <div class="zfiles-smb-head">
+              <div>
+                <h4 data-i18n="smb_title">Shared via Samba (SMB)</h4>
+                <p id="smb-status-inline" class="zfiles-subtext">...</p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button id="btn-smb-refresh" class="zfiles-btn" data-i18n="smb_refresh">Refresh</button>
+                <button id="btn-smb-add" class="zfiles-import-btn" data-i18n="smb_add">+ Tambah SMB Share</button>
+              </div>
+            </div>
+            <div id="smb-shares-list" class="zfiles-smb-list"></div>
+            <details class="zfiles-conf-details">
+              <summary>casalite.conf</summary>
+              <pre id="smb-conf-preview" class="zfiles-code-preview"></pre>
+            </details>
+          </div>
+
+          <!-- Bottom Bar: clean path (no pencil, no "NAS Storage") & Free / Total of selected storage -->
+          <div class="zfiles-bottombar">
+            <div id="fm-breadcrumbs" class="zfiles-breadcrumbs"></div>
+            <div class="zfiles-capacity" id="fm-capacity-info">
+              <span class="cap-dots">:::</span>
+              <span id="fm-capacity-text">-</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: DOCKER MANAGER -->
+    <section id="view-docker" class="view-section">
+      <div class="glass-card panel-window">
+        <div class="page-head">
+          <div>
+            <h2 data-i18n="docker_title">Manajemen Docker</h2>
+            <p class="muted" data-i18n="docker_sub">Pasang aplikasi Docker eksternal via Compose YAML atau Custom Container tanpa App Store</p>
+          </div>
+          <div class="page-actions">
+            <button id="btn-docker-refresh" class="btn btn-glass" data-i18n="docker_refresh">Refresh</button>
+            <button id="btn-docker-prune" class="btn btn-glass" data-i18n="docker_prune">Bersihkan Sampah</button>
+            <button id="btn-docker-open-deploy" class="btn btn-primary" data-i18n="docker_deploy_btn">+ Pasang App / Stack</button>
+            <button class="icon-btn" data-nav="dashboard" title="Close">✕</button>
+          </div>
+        </div>
+
+        <div id="docker-status-banner" class="glass-card banner hidden"></div>
+
+        <div class="subtabs">
+          <button class="subtab active" data-docker-tab="containers" data-i18n="docker_tab_containers">Containers</button>
+          <button class="subtab" data-docker-tab="stacks" data-i18n="docker_tab_stacks">Compose Stacks</button>
+          <button class="subtab" data-docker-tab="images" data-i18n="docker_tab_images">Images</button>
+          <button class="subtab" data-docker-tab="volumes" data-i18n="docker_tab_volumes">Volumes &amp; Networks</button>
+        </div>
+
+        <div id="docker-tab-containers" class="docker-tab-panel active">
+          <div id="docker-containers-list" class="cards-list"></div>
+        </div>
+        <div id="docker-tab-stacks" class="docker-tab-panel">
+          <div id="docker-stacks-list" class="cards-list"></div>
+        </div>
+        <div id="docker-tab-images" class="docker-tab-panel">
+          <div class="glass-card inline-pull-bar">
+            <input id="docker-pull-input" type="text" data-i18n-placeholder="docker_pull_placeholder" placeholder="nginx:alpine / jellyfin/jellyfin:latest" />
+            <button id="btn-docker-pull" class="btn btn-primary" data-i18n="docker_pull_btn">Tarik Citra</button>
+          </div>
+          <div id="docker-images-list" class="cards-list"></div>
+        </div>
+        <div id="docker-tab-volumes" class="docker-tab-panel">
+          <div id="docker-vn-list" class="two-col-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: SYSTEM SETTING -->
+    <section id="view-settings" class="view-section">
+      <div class="glass-card panel-window">
+        <div class="page-head">
+          <div>
+            <h2 data-i18n="settings_title">System Setting</h2>
+            <p class="muted" data-i18n="settings_sub">Atur wallpaper, profil, bahasa, kota cuaca, dan widget beranda</p>
+          </div>
+          <button class="icon-btn" data-nav="dashboard" title="Close">✕</button>
+        </div>
+
+        <div class="settings-grid">
+          <div class="glass-card settings-card">
+            <h3 data-i18n="settings_wall_card">Wallpaper &amp; Efek Kaca</h3>
+            <div class="wallpaper-grid" id="settings-wallpaper-grid"></div>
+            <div class="upload-wall-row">
+              <label class="btn btn-glass">
+                <span data-i18n="settings_upload_wall">Upload Wallpaper Sendiri</span>
+                <input id="settings-wallpaper-upload" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+
+            <div class="form-group">
+              <label><span data-i18n="settings_blur">Blur Wallpaper</span>: <span id="val-blur">0</span>px</label>
+              <input id="set-wallpaper-blur" type="range" min="0" max="28" value="0" />
+            </div>
+            <div class="form-group">
+              <label><span data-i18n="settings_dim">Gelap Overlay</span>: <span id="val-dim">12</span>%</label>
+              <input id="set-wallpaper-dim" type="range" min="0" max="75" value="12" />
+            </div>
+          </div>
+
+          <div class="glass-card settings-card">
+            <h3 data-i18n="settings_widget_card">Tampilan, Bahasa &amp; Widget</h3>
+            <div class="form-group">
+              <label for="set-language" data-i18n="settings_lang">Bahasa / Language</label>
+              <select id="set-language">
+                <option value="id">Bahasa Indonesia</option>
+                <option value="en">English</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-weather-city" data-i18n="settings_weather_city">Kota Cuaca (Open-Meteo)</label>
+              <input id="set-weather-city" type="text" placeholder="Jakarta" />
+            </div>
+            <label class="toggle-row">
+              <span data-i18n="settings_show_weather">Tampilkan Cuaca di Kotak Atas</span>
+              <input id="set-show-weather" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span data-i18n="settings_show_clock">Tampilkan Kotak Jam &amp; Tanggal</span>
+              <input id="set-show-clock" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span data-i18n="settings_clock_24h">Format Jam 24 Jam</span>
+              <input id="set-clock-24h" type="checkbox" checked />
+            </label>
+            <label class="toggle-row">
+              <span data-i18n="settings_clock_sec">Tampilkan Detik pada Jam</span>
+              <input id="set-clock-seconds" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <span data-i18n="settings_show_sys">Tampilkan Kotak System Status</span>
+              <input id="set-show-system" type="checkbox" checked />
+            </label>
+            <button id="btn-save-ui-settings" class="btn btn-primary" data-i18n="settings_save">Simpan Pengaturan</button>
+          </div>
+
+          <div class="glass-card settings-card">
+            <h3 data-i18n="settings_profile_card">Profil Pengguna</h3>
+            <div class="profile-preview-row">
+              <div class="dock-avatar-box large" id="settings-avatar-preview">A</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <label class="btn btn-sm btn-glass">
+                  <span data-i18n="settings_upload_avatar">Upload Foto Profil</span>
+                  <input id="settings-avatar-upload" type="file" accept="image/*" hidden />
+                </label>
+                <button id="btn-reset-avatar" class="btn btn-sm btn-glass" data-i18n="settings_reset_avatar">Reset Foto</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="set-display-name" data-i18n="settings_display_name">Nama Tampilan User</label>
+              <input id="set-display-name" type="text" placeholder="Aghisna" />
+            </div>
+            <button id="btn-save-profile" class="btn btn-glass" data-i18n="settings_save_profile">Simpan Profil</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODAL ROOT -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-dialog" class="modal-dialog glass-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button id="modal-close" class="icon-btn">&times;</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
