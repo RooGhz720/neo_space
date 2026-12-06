@@ -19,8 +19,18 @@ NEOSPACE_BRANCH="${NEOSPACE_BRANCH:-main}"
 APP_NAME="neospace"
 APP_DIR="/opt/neospace"
 ENV_FILE="${APP_DIR}/.env"
-PORT="${CASALITE_PORT:-8080}"
 ARCH="$(uname -m)"
+HOST_NAME="$(hostname -s 2>/dev/null || echo 'neospace')"
+
+# Port default 80 agar cukup buka http://<IP> atau http://<hostname>.local tanpa :port
+if [[ -n "${CASALITE_PORT:-}" ]]; then
+  PORT="${CASALITE_PORT}"
+elif ss -tln 2>/dev/null | grep -qE '[:.]80\s'; then
+  echo "[!] Port 80 sedang dipakai layanan lain, memakai port 8080."
+  PORT="8080"
+else
+  PORT="80"
+fi
 
 SCRIPT_PATH="${BASH_SOURCE[0]:-}"
 if [[ -n "${SCRIPT_PATH}" && -f "${SCRIPT_PATH}" ]]; then
@@ -38,6 +48,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   echo "[*] Menghapus NeoSpace..."
   systemctl disable --now "${APP_NAME}" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/${APP_NAME}.service"
+  rm -f "/etc/avahi/services/${APP_NAME}.service"
   rm -f "/usr/local/bin/${APP_NAME}"
   systemctl daemon-reload >/dev/null 2>&1 || true
   read -r -p "Hapus juga data konfigurasi di ${APP_DIR}/data? [y/N]: " DEL_DATA </dev/tty || DEL_DATA="n"
@@ -51,7 +62,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 fi
 
 echo "=================================================="
-echo " NeoSpace Installer (Arch: ${ARCH})"
+echo " NeoSpace Installer (Host: ${HOST_NAME}, Arch: ${ARCH})"
 echo "=================================================="
 
 detect_pkg_mgr() {
@@ -65,7 +76,7 @@ detect_pkg_mgr() {
 }
 
 PKG_MGR="$(detect_pkg_mgr)"
-echo "[1/6] Memasang dependensi sistem (${PKG_MGR})..."
+echo "[1/6] Memasang dependensi sistem (${PKG_MGR}) & discovery jaringan (Avahi/WSDD)..."
 
 case "${PKG_MGR}" in
   apt)
@@ -75,24 +86,24 @@ case "${PKG_MGR}" in
     apt-get install -y --no-install-recommends \
       python3 python3-venv python3-pip \
       python3-flask python3-psutil python3-yaml python3-jwt python3-bcrypt python3-pil \
-      samba samba-common-bin curl tar ca-certificates util-linux
-    apt-get install -y --no-install-recommends python3-waitress || true
+      samba samba-common-bin avahi-daemon curl tar ca-certificates util-linux
+    apt-get install -y --no-install-recommends python3-waitress wsdd || true
     ;;
   dnf|yum)
-    "${PKG_MGR}" install -y python3 python3-pip samba samba-common-tools curl tar util-linux
+    "${PKG_MGR}" install -y python3 python3-pip samba samba-common-tools avahi curl tar util-linux
     ;;
   pacman)
-    pacman -Sy --noconfirm python python-pip samba curl tar util-linux
+    pacman -Sy --noconfirm python python-pip samba avahi curl tar util-linux
     ;;
   apk)
-    apk add --no-cache python3 py3-pip samba curl tar util-linux
+    apk add --no-cache python3 py3-pip samba avahi curl tar util-linux
     ;;
   *)
-    echo "[!] Package manager tidak dikenali. Pastikan python3, pip, curl, tar, samba, dan docker tersedia."
+    echo "[!] Package manager tidak dikenali. Pastikan python3, pip, curl, tar, samba, avahi, dan docker tersedia."
     ;;
 esac
 
-echo "[2/6] Memeriksa Docker Engine & Compose..."
+echo "[2/6] Memeriksa Docker Engine & layanan discovery jaringan..."
 if ! command -v docker >/dev/null 2>&1; then
   echo "[*] Memasang Docker..."
   if [[ "${PKG_MGR}" == "apt" ]]; then
@@ -107,7 +118,8 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
-  systemctl enable --now smbd docker >/dev/null 2>&1 || true
+  systemctl enable --now smbd nmbd avahi-daemon docker >/dev/null 2>&1 || true
+  systemctl enable --now wsdd >/dev/null 2>&1 || true
 fi
 
 TMP_CLONE=""
@@ -159,13 +171,28 @@ if ! "${APP_DIR}/venv/bin/python" -c "import flask, psutil, yaml, jwt, bcrypt, P
   "${APP_DIR}/venv/bin/pip" install --prefer-binary --no-cache-dir -r "${APP_DIR}/requirements.txt"
 fi
 
-echo "[5/6] Membuat service systemd & perintah CLI '${APP_NAME}'..."
+echo "[5/6] Membuat service systemd, Avahi mDNS (${HOST_NAME}.local), & CLI '${APP_NAME}'..."
+if [[ -d /etc/avahi/services ]]; then
+  cat >"/etc/avahi/services/${APP_NAME}.service" <<EOF
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">NeoSpace (%h)</name>
+  <service>
+    <type>_http._tcp</type>
+    <port>${PORT}</port>
+  </service>
+</service-group>
+EOF
+  systemctl restart avahi-daemon >/dev/null 2>&1 || true
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
   cat >"/etc/systemd/system/${APP_NAME}.service" <<EOF
 [Unit]
 Description=NeoSpace - Personal NAS & Docker Panel
-After=network.target docker.service smbd.service
-Wants=docker.service smbd.service
+After=network-online.target docker.service smbd.service avahi-daemon.service
+Wants=network-online.target docker.service smbd.service avahi-daemon.service
 
 [Service]
 Type=simple
@@ -200,11 +227,16 @@ chmod +x "/usr/local/bin/${APP_NAME}"
 
 echo "[6/6] Selesai!"
 IP_ADDR=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "127.0.0.1")
+PORT_SUFFIX=""
+if [[ "${PORT}" != "80" ]]; then
+  PORT_SUFFIX=":${PORT}"
+fi
 echo ""
 echo "=================================================="
 echo " NeoSpace berhasil dipasang!"
-echo " URL Panel     : http://${IP_ADDR}:${PORT}"
-echo " Login Default : Majalengka / 24434"
-echo " Config Env    : ${ENV_FILE}"
-echo " CLI Kontrol   : neospace {status|restart|logs|env|update|uninstall}"
+echo " Buka via IP       : http://${IP_ADDR}${PORT_SUFFIX}"
+echo " Buka via Hostname : http://${HOST_NAME}.local${PORT_SUFFIX}"
+echo " Login Default     : Majalengka / 24434"
+echo " Config Env        : ${ENV_FILE}"
+echo " CLI Kontrol       : neospace {status|restart|logs|env|update|uninstall}"
 echo "=================================================="
