@@ -253,15 +253,12 @@
         </aside>
 
         <div class="zfiles-main">
-          <!-- Top Bar with Windows-style Close (X) at far top-right -->
+          <!-- Top Bar with CasaOS-style Breadcrumb Path & Windows Close (X) -->
           <div class="zfiles-topbar">
             <div class="zfiles-topbar-left">
               <button id="btn-fm-back" class="zfiles-icon-btn" title="Back">‹</button>
               <button id="btn-fm-up" class="zfiles-icon-btn" title="Up">↑</button>
-              <div class="zfiles-folder-heading">
-                <h3 id="fm-current-title">Storage</h3>
-                <span id="fm-item-count" class="zfiles-count">0 items</span>
-              </div>
+              <div id="fm-breadcrumbs" class="zfiles-breadcrumbs"></div>
             </div>
 
             <div class="zfiles-topbar-right">
@@ -329,9 +326,9 @@
             </details>
           </div>
 
-          <!-- Bottom Bar: clean path (no pencil, no "NAS Storage") & Free / Total of selected storage -->
+          <!-- Bottom Bar: item count & Free / Total of selected storage -->
           <div class="zfiles-bottombar">
-            <div id="fm-breadcrumbs" class="zfiles-breadcrumbs"></div>
+            <span id="fm-item-count" class="zfiles-count">0 items</span>
             <div class="zfiles-capacity" id="fm-capacity-info">
               <span class="cap-dots">:::</span>
               <span id="fm-capacity-text">-</span>

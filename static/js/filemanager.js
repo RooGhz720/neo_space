@@ -48,7 +48,6 @@ export async function loadFileManager(targetPath = null, subMode = 'files') {
     fmState.starred = rootsRes.starred || [];
     fmState.clouds = rootsRes.clouds || [];
     fmState.smbShares = smbRes.shares || [];
-    renderSidebar();
 
     if (subMode === 'smb') {
       await showSmbMode();
@@ -67,14 +66,31 @@ export async function loadFileManager(targetPath = null, subMode = 'files') {
   }
 }
 
+async function refreshSidebarData() {
+  try {
+    const [rootsRes, smbRes] = await Promise.all([
+      apiFetch('/api/files/roots'),
+      apiFetch('/api/smb/shares'),
+    ]);
+    fmState.userFolders = rootsRes.user_folders || [];
+    fmState.roots = rootsRes.roots || [];
+    fmState.allRoots = rootsRes.all_roots || [];
+    fmState.starred = rootsRes.starred || [];
+    fmState.clouds = rootsRes.clouds || [];
+    fmState.smbShares = smbRes.shares || [];
+    renderSidebar();
+  } catch {
+    // ignore transient error
+  }
+}
+
 async function showSmbMode() {
   fmState.mode = 'smb';
-  fmState.openMenuPath = null;
+  closeFloatingFileMenu();
   document.getElementById('fm-items-container').classList.add('hidden');
   document.getElementById('fm-selection-bar').classList.add('hidden');
   document.getElementById('fm-file-actions-bar').classList.add('hidden');
   document.getElementById('fm-smb-panel').classList.remove('hidden');
-  document.getElementById('fm-current-title').textContent = t('fm_shared_smb');
   document.getElementById('fm-item-count').textContent = `${fmState.smbShares.length}`;
   document.getElementById('fm-breadcrumbs').innerHTML = `<span class="crumb-btn">${escapeHtml(t('smb_title'))}</span>`;
   document.getElementById('fm-capacity-text').textContent = '-';
@@ -101,9 +117,8 @@ async function openCloudRemote(remoteId, subPath = '') {
       `/api/cloud/remotes/${encodeURIComponent(remoteId)}/list?path=${encodeURIComponent(subPath)}`
     );
     fmState.cloudItems = res.items || [];
-    document.getElementById('fm-current-title').textContent = res.remote || t('fm_cloud');
     document.getElementById('fm-item-count').textContent = `${fmState.cloudItems.length} ${t('fm_items')}`;
-    document.getElementById('fm-breadcrumbs').innerHTML = `<span class="crumb-btn">☁ ${escapeHtml(res.remote)} / ${escapeHtml(subPath || 'root')}</span>`;
+    document.getElementById('fm-breadcrumbs').innerHTML = `<span class="crumb-btn">☁ ${escapeHtml(res.remote)}</span><span class="crumb-sep">&rsaquo;</span><span class="crumb-btn">${escapeHtml(subPath || 'root')}</span>`;
     document.getElementById('fm-capacity-text').textContent = `${res.provider.toUpperCase()}`;
     renderSidebar();
     renderCloudItems();
@@ -170,11 +185,6 @@ async function navigateTo(path, pushHistory = true) {
     fmState.searchQuery = '';
     document.getElementById('fm-search-input').value = '';
 
-    const curTitle = fmState.breadcrumbs.length
-      ? fmState.breadcrumbs[fmState.breadcrumbs.length - 1].name
-      : 'Storage';
-    document.getElementById('fm-current-title').textContent =
-      curTitle === 'NAS Storage' || curTitle === 'Local Storage' ? t('fm_storage') : curTitle;
     document.getElementById('fm-item-count').textContent = `${fmState.items.length} ${t('fm_items')}`;
 
     const isStarred = fmState.starred.some((s) => s.path === fmState.currentPath);
@@ -309,17 +319,14 @@ function renderSidebar() {
 
 function renderBreadcrumbs() {
   const el = document.getElementById('fm-breadcrumbs');
-  const cleaned = fmState.breadcrumbs.filter(
-    (b, idx) => !(idx === 0 && (b.name === 'NAS Storage' || b.name === 'Local Storage'))
-  );
-  if (!cleaned.length) {
-    el.innerHTML = `<span class="crumb-btn">/</span>`;
+  if (!fmState.breadcrumbs.length) {
+    el.innerHTML = `<span class="crumb-btn">Root</span>`;
     return;
   }
-  el.innerHTML = cleaned
+  el.innerHTML = fmState.breadcrumbs
     .map(
       (b, idx) =>
-        `${idx > 0 ? '<span>/</span>' : ''}<button class="crumb-btn" data-crumb="${escapeHtml(b.path)}">${escapeHtml(b.name)}</button>`
+        `${idx > 0 ? '<span class="crumb-sep">&rsaquo;</span>' : ''}<button class="crumb-btn" data-crumb="${escapeHtml(b.path)}">${escapeHtml(b.name)}</button>`
     )
     .join('');
   el.querySelectorAll('[data-crumb]').forEach((btn) => {
@@ -375,7 +382,7 @@ function openFloatingFileMenu(btn, item) {
     <button class="zfile-ctx-item" data-ctx-action="rename">${escapeHtml(t('fm_rename'))}</button>
     <button class="zfile-ctx-item" data-ctx-action="copy">${escapeHtml(t('fm_copy'))}</button>
     <button class="zfile-ctx-item" data-ctx-action="move">${escapeHtml(t('fm_move'))}</button>
-    <button class="zfile-ctx-item" data-ctx-action="share">${escapeHtml(t('fm_share'))}</button>
+    ${item.is_dir ? `<button class="zfile-ctx-item" data-ctx-action="share">${escapeHtml(t('fm_share'))}</button>` : ''}
     <button class="zfile-ctx-item" data-ctx-action="download">${escapeHtml(t('fm_download'))}</button>
     ${item.ext === '.zip' ? `<button class="zfile-ctx-item" data-ctx-action="extract">${escapeHtml(t('fm_extract'))}</button>` : ''}
     <button class="zfile-ctx-item danger" data-ctx-action="delete">${escapeHtml(t('fm_delete'))}</button>
@@ -412,12 +419,8 @@ function openFloatingFileMenu(btn, item) {
         promptCopyOrMove(false, [item.path]);
       } else if (act === 'move') {
         promptCopyOrMove(true, [item.path]);
-      } else if (act === 'share') {
-        const folderPath = item.is_dir ? item.path : fmState.currentPath;
-        const folderName = item.is_dir
-          ? item.name
-          : (fmState.breadcrumbs[fmState.breadcrumbs.length - 1]?.name || 'Share');
-        openShareModal(null, { name: folderName, path: folderPath });
+      } else if (act === 'share' && item.is_dir) {
+        openShareModal(null, { name: item.name, path: item.path });
       } else if (act === 'download') {
         window.location.href = `/api/files/download?path=${encodeURIComponent(item.path)}`;
       } else if (act === 'extract') {
@@ -433,7 +436,8 @@ function openFloatingFileMenu(btn, item) {
         try {
           await apiFetch('/api/files/delete', { method: 'POST', body: { paths: [item.path] } });
           toast(t('toast_deleted'));
-          navigateTo(fmState.currentPath, false);
+          await refreshSidebarData();
+          await navigateTo(fmState.currentPath, false);
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -790,7 +794,8 @@ function promptRename(item) {
         await apiFetch('/api/files/rename', { method: 'POST', body: { path: item.path, new_name: inp.value.trim() } });
         closeModal();
         toast(t('toast_renamed'));
-        navigateTo(fmState.currentPath, false);
+        await refreshSidebarData();
+        await navigateTo(fmState.currentPath, false);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -871,7 +876,8 @@ function promptCopyOrMove(move = false, explicitPaths = null) {
         });
         closeModal();
         toast(t('toast_saved'));
-        navigateTo(fmState.currentPath, false);
+        if (move) await refreshSidebarData();
+        await navigateTo(fmState.currentPath, false);
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -1000,7 +1006,8 @@ export function initFileManagerEvents() {
     try {
       await apiFetch('/api/files/delete', { method: 'POST', body: { paths } });
       toast(t('toast_deleted'));
-      navigateTo(fmState.currentPath, false);
+      await refreshSidebarData();
+      await navigateTo(fmState.currentPath, false);
     } catch (err) {
       toast(err.message, 'error');
     }

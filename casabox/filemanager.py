@@ -275,24 +275,29 @@ def _entry_metadata(entry: Path) -> dict[str, Any]:
 
 
 def list_directory(target_path: str | None) -> dict[str, Any]:
-    """List directory contents and breadcrumbs."""
+    """List directory contents and CasaOS-style breadcrumbs (Root > ... or Device > ...)."""
     resolved = resolve_safe_path(target_path)
     if not resolved.exists() or not resolved.is_dir():
         raise FileNotFoundError("Direktori tidak ditemukan.")
 
     roots = get_allowed_roots()
+    # Prefer the shallowest matching root (so Documents inside Root yields Root > Documents)
     matched_root = None
+    best_depth = None
     for root in roots:
         rp = Path(root["path"]).resolve()
         if resolved == rp or rp in resolved.parents:
-            matched_root = root
-            break
+            depth = len(rp.parts)
+            if best_depth is None or depth < best_depth:
+                best_depth = depth
+                matched_root = root
 
     breadcrumbs: list[dict[str, str]] = []
     if matched_root:
         rp = Path(matched_root["path"]).resolve()
         rel_parts = resolved.relative_to(rp).parts
-        breadcrumbs.append({"name": matched_root["name"], "path": str(rp)})
+        root_label = "Root" if matched_root.get("key") == "root" or matched_root.get("name") == "Local Storage" else matched_root["name"]
+        breadcrumbs.append({"name": root_label, "path": str(rp)})
         acc = rp
         for part in rel_parts:
             acc = acc / part
@@ -375,6 +380,47 @@ def write_text_content(file_path: str, content: str) -> dict[str, Any]:
     return _entry_metadata(target)
 
 
+def _sync_references_on_relocate(old_path: Path, new_path: Path) -> None:
+    """Keep SMB shares and starred folder paths synchronized when folders move or rename."""
+    from . import smb
+
+    smb.relocate_shares_for_path(old_path, new_path)
+
+    old_res = old_path.resolve()
+    new_res = new_path.resolve()
+
+    def _mutate(cfg: dict[str, Any]) -> None:
+        for item in cfg.setdefault("starred_paths", []):
+            raw = item.get("path")
+            if not raw:
+                continue
+            sp = Path(raw).resolve()
+            if sp == old_res:
+                item["path"] = str(new_res)
+                item["name"] = new_res.name or item["name"]
+            elif old_res in sp.parents:
+                item["path"] = str((new_res / sp.relative_to(old_res)).resolve())
+
+    update_config(_mutate)
+
+
+def _cleanup_references_on_delete(deleted_path: Path) -> None:
+    """Remove orphaned SMB shares and starred entries when a folder is deleted."""
+    from . import smb
+
+    smb.remove_shares_for_path(deleted_path)
+    del_res = deleted_path.resolve()
+
+    def _mutate(cfg: dict[str, Any]) -> None:
+        cfg["starred_paths"] = [
+            s
+            for s in cfg.get("starred_paths", [])
+            if Path(s["path"]).resolve() != del_res and del_res not in Path(s["path"]).resolve().parents
+        ]
+
+    update_config(_mutate)
+
+
 def rename_item(item_path: str, new_name: str) -> dict[str, Any]:
     """Rename a file or directory."""
     clean = Path(new_name.strip()).name
@@ -384,7 +430,10 @@ def rename_item(item_path: str, new_name: str) -> dict[str, Any]:
     dst = resolve_safe_path(str(src.parent / clean))
     if dst.exists():
         raise FileExistsError("Nama tujuan sudah ada.")
+    was_dir = src.is_dir()
     src.rename(dst)
+    if was_dir:
+        _sync_references_on_relocate(src, dst)
     return _entry_metadata(dst)
 
 
@@ -399,6 +448,7 @@ def delete_items(paths: list[str]) -> int:
             raise PermissionError("Root penyimpanan tidak boleh dihapus.")
         if target.is_dir():
             shutil.rmtree(target)
+            _cleanup_references_on_delete(target)
         else:
             target.unlink()
         count += 1
@@ -434,7 +484,10 @@ def copy_or_move_items(paths: list[str], dest_dir_str: str, move: bool = False) 
             raise ValueError("Tidak dapat memindahkan/menyalin folder ke dalam dirinya sendiri.")
         dst = resolve_safe_path(str(_unique_destination(dest_dir, src.name)))
         if move:
+            was_dir = src.is_dir()
             shutil.move(str(src), str(dst))
+            if was_dir:
+                _sync_references_on_relocate(src, dst)
         elif src.is_dir():
             shutil.copytree(src, dst)
         else:

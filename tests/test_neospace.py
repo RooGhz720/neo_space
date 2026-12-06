@@ -225,6 +225,31 @@ class NeoSpaceTestCase(unittest.TestCase):
         dres = self.client.delete(f"/api/smb/shares/{sid}")
         self.assertEqual(dres.status_code, 200)
 
+        # Verify moving & renaming a shared folder automatically updates SMB share path
+        movable = Path(root_path) / "Film"
+        dest_parent = Path(root_path) / "MovedTarget"
+        dest_parent.mkdir(parents=True, exist_ok=True)
+        mv = self.client.post("/api/files/copy-move", json={"paths": [str(movable)], "dest": str(dest_parent), "move": True})
+        self.assertEqual(mv.status_code, 200)
+        moved_path = str((dest_parent / "Film").resolve())
+
+        listed_after_move = self.client.get("/api/smb/shares").get_json()
+        self.assertEqual(listed_after_move["shares"][0]["path"], moved_path)
+
+        rn = self.client.post("/api/files/rename", json={"path": moved_path, "new_name": "FilmHD"})
+        self.assertEqual(rn.status_code, 200)
+        renamed_path = str((dest_parent / "FilmHD").resolve())
+
+        listed_after_rename = self.client.get("/api/smb/shares").get_json()
+        self.assertEqual(listed_after_rename["shares"][0]["path"], renamed_path)
+        self.assertIn(renamed_path, listed_after_rename["generated_conf"])
+
+        # Deleting the shared folder cleans up orphaned share
+        dl = self.client.post("/api/files/delete", json={"paths": [str(dest_parent)]})
+        self.assertEqual(dl.status_code, 200)
+        listed_after_del = self.client.get("/api/smb/shares").get_json()
+        self.assertEqual(len(listed_after_del["shares"]), 0)
+
     def test_05_docker_compose_validation_and_app_meta(self) -> None:
         self._ensure_authenticated()
 

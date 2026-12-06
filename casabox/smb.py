@@ -400,3 +400,57 @@ def delete_share(share_id: str) -> dict[str, Any]:
     updated_cfg = update_config(_mutate)
     apply_res = apply_samba_config(updated_cfg["smb"]["shares"])
     return {"deleted": True, "apply": apply_res}
+
+
+def relocate_shares_for_path(old_path: Path, new_path: Path) -> bool:
+    """Update any SMB shares at or inside old_path when a folder is moved or renamed."""
+    old_res = old_path.resolve()
+    new_res = new_path.resolve()
+    changed = False
+
+    def _mutate(c: dict[str, Any]) -> None:
+        nonlocal changed
+        for share in c.setdefault("smb", {}).setdefault("shares", []):
+            raw = share.get("path")
+            if not raw:
+                continue
+            sp = Path(raw).resolve()
+            if sp == old_res:
+                share["path"] = str(new_res)
+                changed = True
+            elif old_res in sp.parents:
+                rel = sp.relative_to(old_res)
+                share["path"] = str((new_res / rel).resolve())
+                changed = True
+
+    updated_cfg = update_config(_mutate)
+    if changed:
+        apply_samba_config(updated_cfg["smb"]["shares"])
+    return changed
+
+
+def remove_shares_for_path(deleted_path: Path) -> bool:
+    """Remove orphaned SMB shares when their underlying folder is deleted."""
+    del_res = deleted_path.resolve()
+    changed = False
+
+    def _mutate(c: dict[str, Any]) -> None:
+        nonlocal changed
+        shares = c.setdefault("smb", {}).setdefault("shares", [])
+        kept = []
+        for share in shares:
+            raw = share.get("path")
+            if not raw:
+                kept.append(share)
+                continue
+            sp = Path(raw).resolve()
+            if sp == del_res or del_res in sp.parents:
+                changed = True
+            else:
+                kept.append(share)
+        c["smb"]["shares"] = kept
+
+    updated_cfg = update_config(_mutate)
+    if changed:
+        apply_samba_config(updated_cfg["smb"]["shares"])
+    return changed

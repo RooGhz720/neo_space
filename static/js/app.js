@@ -26,6 +26,8 @@ const state = {
   setupRequired: false,
   activeView: 'dashboard',
   openContextCid: null,
+  lastStorageSig: '',
+  lastAppsSig: '',
 };
 
 let clockTimer = null;
@@ -309,9 +311,18 @@ function setRingPercent(ringId, pct) {
 function renderSidebarStorage(disks) {
   const container = document.getElementById('home-storage-list');
   if (!disks || !disks.length) {
-    container.innerHTML = `<div class="muted">${escapeHtml(t('storage_empty'))}</div>`;
+    if (state.lastStorageSig !== 'empty') {
+      state.lastStorageSig = 'empty';
+      container.innerHTML = `<div class="muted">${escapeHtml(t('storage_empty'))}</div>`;
+    }
     return;
   }
+
+  const sig = getLang() + '|' + disks.map((d) => `${d.mountpoint}:${d.used}:${d.total}:${d.kind}`).join(',');
+  if (state.lastStorageSig === sig) {
+    return; // Skip DOM rewrite so scroll position stays butter smooth!
+  }
+  state.lastStorageSig = sig;
 
   container.innerHTML = disks
     .map((d) => {
@@ -380,8 +391,19 @@ async function refreshSystemOverview() {
   }
 }
 
-function renderDashboardApps() {
+function renderDashboardApps(force = false) {
   const grid = document.getElementById('dash-apps-grid');
+  const dockerApps = state.containers.filter((c) => c.pinned !== false);
+  const sig =
+    getLang() +
+    '|' +
+    String(state.openContextCid || '') +
+    '|' +
+    dockerApps.map((c) => `${c.id}:${c.state}:${c.display_name}:${c.icon}:${c.web_url}`).join(',');
+  if (!force && state.lastAppsSig === sig) {
+    return;
+  }
+  state.lastAppsSig = sig;
 
   // Built-in app ONLY Files — NO green status dot
   const filesTileHtml = `
@@ -391,7 +413,6 @@ function renderDashboardApps() {
     </div>`;
 
   // Installed Docker apps ONLY get the status indicator dot
-  const dockerApps = state.containers.filter((c) => c.pinned !== false);
   const dockerTilesHtml = dockerApps
     .map((c) => {
       const running = c.state === 'running';
