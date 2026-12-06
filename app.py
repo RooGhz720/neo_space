@@ -30,7 +30,7 @@ _load_dotenv()
 from flask import Flask, jsonify, render_template, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
-from casabox import auth, cloud, docker_mgr, filemanager, smb, system
+from casabox import auth, cloud, docker_mgr, filemanager, smb, system, updater
 from casabox.config import (
     AVATARS_DIR,
     BUILTIN_WALLPAPERS,
@@ -307,6 +307,21 @@ def create_app() -> Flask:
             res = system.trigger_power_action(data.get("action", ""))
             return jsonify({"ok": True, **res})
         except (ValueError, RuntimeError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    @app.get("/api/system/update/check")
+    @auth.require_auth
+    def api_system_update_check():
+        return jsonify(updater.check_github_update())
+
+    @app.post("/api/system/update/apply")
+    @auth.require_auth
+    def api_system_update_apply():
+        try:
+            res = updater.apply_github_update()
+            status = 200 if res.get("ok") else 400
+            return jsonify(res), status
+        except Exception as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
 
     # ---- File Manager ----
@@ -700,8 +715,8 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    host = os.environ.get("CASALITE_HOST", "0.0.0.0")
-    port = int(os.environ.get("CASALITE_PORT", "8080"))
+    host = os.environ.get("NEOSPACE_HOST") or os.environ.get("CASALITE_HOST", "0.0.0.0")
+    port = int(os.environ.get("NEOSPACE_PORT") or os.environ.get("CASALITE_PORT", "8080"))
     try:
         from waitress import serve
 

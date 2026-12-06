@@ -176,7 +176,12 @@
           </button>
           <button class="dock-menu-item" id="dock-btn-docker">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-            <span data-i18n="dock_docker_mgr">Manajemen Docker</span>
+            <span data-i18n="dock_docker_mgr">Pengelola Docker</span>
+          </button>
+          <button class="dock-menu-item" id="dock-btn-update">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span data-i18n="dock_update_sys">Update Sistem</span>
+            <span id="dock-menu-upd-dot" class="upd-dot hidden"></span>
           </button>
           <div class="dock-divider"></div>
           <button class="dock-menu-item" id="dock-btn-restart">
@@ -196,6 +201,7 @@
         <button id="btn-user-dock-toggle" class="glass-card user-dock-trigger" title="Profil &amp; Pengaturan">
           <span class="dock-avatar-box" id="dock-trigger-avatar">A</span>
           <span class="dock-trigger-name" id="dock-trigger-name">Aghisna</span>
+          <span id="dock-trigger-upd-dot" class="upd-dot hidden"></span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><polyline points="18 15 12 9 6 15"/></svg>
         </button>
       </div>
@@ -315,7 +321,7 @@
             </div>
             <div id="smb-shares-list" class="zfiles-smb-list"></div>
             <details class="zfiles-conf-details">
-              <summary>casalite.conf</summary>
+              <summary>neospace.conf</summary>
               <pre id="smb-conf-preview" class="zfiles-code-preview"></pre>
             </details>
           </div>

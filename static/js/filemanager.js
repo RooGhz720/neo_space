@@ -15,7 +15,7 @@ const fmState = {
   breadcrumbs: [],
   items: [],
   usage: { total: 0, used: 0, free: 0 },
-  viewMode: localStorage.getItem('casalite_fm_view') || 'grid',
+  viewMode: localStorage.getItem('neospace_fm_view') || 'grid',
   sortBy: 'name',
   searchQuery: '',
   selected: new Set(),
@@ -900,7 +900,7 @@ export function initFileManagerEvents() {
 
   document.getElementById('btn-fm-view-toggle').addEventListener('click', () => {
     fmState.viewMode = fmState.viewMode === 'grid' ? 'list' : 'grid';
-    localStorage.setItem('casalite_fm_view', fmState.viewMode);
+    localStorage.setItem('neospace_fm_view', fmState.viewMode);
     renderItems();
   });
 

@@ -8,9 +8,9 @@ services:
       - path: .env
         required: false
     environment:
-      - CASALITE_PORT=${CASALITE_PORT:-80}
-      - CASALITE_DATA_DIR=/app/data
-      - CASALITE_STORAGE_ROOTS=/storage:/mnt:/media
+      - NEOSPACE_PORT=${NEOSPACE_PORT:-80}
+      - NEOSPACE_DATA_DIR=/app/data
+      - NEOSPACE_STORAGE_ROOTS=/storage:/mnt:/media
     volumes:
       - ./data:/app/data
       - /var/run/docker.sock:/var/run/docker.sock

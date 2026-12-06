@@ -13,7 +13,9 @@ from typing import Any
 import bcrypt
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get("CASALITE_DATA_DIR", BASE_DIR / "data")).resolve()
+DATA_DIR = Path(
+    os.environ.get("NEOSPACE_DATA_DIR") or os.environ.get("CASALITE_DATA_DIR") or (BASE_DIR / "data")
+).resolve()
 STACKS_DIR = DATA_DIR / "stacks"
 WALLPAPERS_DIR = DATA_DIR / "wallpapers"
 AVATARS_DIR = DATA_DIR / "avatars"
@@ -34,7 +36,9 @@ BUILTIN_WALLPAPERS = [
 
 def _default_storage_roots() -> list[dict[str, str]]:
     """Determine sensible default file-manager root directories per OS."""
-    env_roots = os.environ.get("CASALITE_STORAGE_ROOTS", "").strip()
+    env_roots = (
+        os.environ.get("NEOSPACE_STORAGE_ROOTS") or os.environ.get("CASALITE_STORAGE_ROOTS") or ""
+    ).strip()
     if env_roots:
         roots = []
         for idx, item in enumerate(env_roots.split(os.pathsep)):

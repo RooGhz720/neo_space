@@ -1,39 +1,32 @@
 # NeoSpace — Personal NAS & Docker Panel untuk Linux & Armbian STB
 
-Panel manajemen NAS & Docker yang ringan, minimalis, dan modern (mendukung **Bahasa Indonesia** & **English**) — fokus pada **NAS + SMB Share (password per folder)**, **File Manager Fullscreen**, **Cloud Storage**, **Wallpaper Bing Otomatis**, dan **dukungan Docker Eksternal** tanpa App Store.
+Panel manajemen NAS & Docker yang ringan, minimalis, dan modern (mendukung **Bahasa Indonesia** & **English**) — fokus pada **NAS + SMB Share (password per folder)**, **File Manager Fullscreen**, **Cloud Storage**, **Wallpaper Bing Otomatis**, **Update Sistem 1-Klik dari GitHub**, dan **dukungan Docker Eksternal** tanpa App Store.
 
-## Fitur Utama
-- **Homescreen Glassmorphism:** Jam, tanggal, cuaca (*weather*), sapaan, daftar penyimpanan internal/eksternal (*scrollable*), status sistem (CPU, Suhu SoC, RAM, Swap, Status Jaringan, Waktu Aktif), serta App Drawer & User Dock di pojok kanan bawah.
-- **Wallpaper Bing Otomatis:** 1 wallpaper bawaan + rotasi wallpaper Bing otomatis tiap muat ulang browser + unggah wallpaper sendiri.
-- **File Manager Fullscreen:** Semua partisi otomatis terdeteksi, menu titik tiga (`⋮`), drag & drop unggah, pratinjau gambar/video/audio/PDF, editor teks, kompres/ekstrak ZIP, **Berbagi (SMB)**, dan **Penyimpanan Cloud** (Google Drive API / WebDAV / Rclone).
-- **SMB / Samba Share (Password per Folder):** Mode Publik atau Privat (username + password khusus per folder).
-- **Docker Eksternal Tanpa App Store:** Deploy via Docker Compose YAML maupun Custom Container + log & stats + menu kontekstual titik tiga.
-
----
-
-## Cara Install Cepat di Linux (One-Liner via GitHub)
-Setelah repository ini di-upload ke GitHub (ganti `USER/REPO` dengan username & nama repo GitHub Anda, dan isi variabel `NEOSPACE_REPO` di baris atas `install.sh`):
-
+## Cara Install Cepat di Linux (One-Liner)
 ```bash
-curl -fsSL https://raw.githubusercontent.com/USER/REPO/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/RooGhz720/neo_space/main/install.sh | sudo bash
 ```
 
-Atau dengan `git clone`:
+Atau dari hasil `git clone`:
 ```bash
-git clone https://github.com/USER/REPO.git
-cd REPO
+git clone https://github.com/RooGhz720/neo_space.git
+cd neo_space
 sudo bash install.sh
 ```
 
-`install.sh` dioptimalkan untuk **Debian Bookworm ARM (`arm64` / `armhf`)** serta mendukung distro Linux lain (`apt`, `dnf`, `yum`, `pacman`, `apk`).
+`install.sh` otomatis berjalan di **port 80**, memasang **Avahi mDNS (`<hostname>.local`)** dan **WSDD/Samba** agar terlihat di jaringan lokal, dan dioptimalkan untuk **Debian Bookworm ARM (`arm64` / `armhf`)**.
 
-### Perintah CLI Setelah Terpasang
+### Update Sistem
+- **Dari WebUI:** Klik profil **Aghisna** di pojok kanan bawah → pilih **Update Sistem** (*System Update*) → **Update Sekarang**.
+- **Dari Terminal:** `sudo neospace update`
+
+### Perintah CLI
 ```bash
 neospace status     # Cek status service
 neospace restart    # Restart panel
 neospace logs       # Lihat log live
 neospace env        # Edit .env dan restart otomatis
-neospace update     # Perbarui dari GitHub
+neospace update     # Perbarui langsung dari GitHub
 neospace uninstall  # Hapus NeoSpace
 ```
 
@@ -41,12 +34,14 @@ neospace uninstall  # Hapus NeoSpace
 
 ## Requirement & Environment (`.env`)
 Salin `.env.example` menjadi `.env` bila ingin menyesuaikan konfigurasi:
-- `CASALITE_HOST`: Default `0.0.0.0`
-- `CASALITE_PORT`: Default `8080`
-- `CASALITE_DATA_DIR`: Default `./data` (atau `/opt/neospace/data` di systemd)
-- `CASALITE_STORAGE_ROOTS`: Opsional, daftar path manual dipisah `:` (Linux) atau `;` (Windows)
+- `NEOSPACE_HOST`: Default `0.0.0.0`
+- `NEOSPACE_PORT`: Default `80` (di installer Linux) / `8080` (dev lokal)
+- `NEOSPACE_REPO`: Default `RooGhz720/neo_space`
+- `NEOSPACE_BRANCH`: Default `main`
+- `NEOSPACE_DATA_DIR`: Default `./data` (atau `/opt/neospace/data` di systemd)
+- `NEOSPACE_STORAGE_ROOTS`: Opsional, daftar path manual dipisah `:` (Linux) atau `;` (Windows)
 - `DOCKER_SOCKET`: Default `/var/run/docker.sock` (atau `DOCKER_HOST=tcp://...`)
-- `CASALITE_AUTH_DISABLED`: `0` (aktif) atau `1` (nonaktif)
+- `NEOSPACE_AUTH_DISABLED`: `0` (aktif) atau `1` (nonaktif)
 
 **Login Default:** Username `Majalengka` / Password `24434` (Nama Tampilan: `Aghisna`).
 

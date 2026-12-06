@@ -133,7 +133,7 @@ def _decode_docker_log_stream(raw: bytes) -> str:
 
 
 def list_containers() -> dict[str, Any]:
-    """Return all Docker containers enriched with CasaLite app metadata."""
+    """Return all Docker containers enriched with NeoSpace app metadata."""
     cfg = load_config()
     app_map = {a.get("container_name"): a for a in cfg.get("apps", []) if a.get("container_name")}
     host_ip = get_primary_ip()

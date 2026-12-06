@@ -1,4 +1,4 @@
-"""Authentication and session token helpers for CasaLite."""
+"""Authentication and session token helpers for NeoSpace."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from flask import Request, jsonify, request
 
 from .config import load_config, update_config
 
-COOKIE_NAME = "casalite_token"
+COOKIE_NAME = "neospace_token"
 TOKEN_TTL_HOURS = 24 * 7
 
 
@@ -67,7 +67,7 @@ def extract_token(req: Request) -> str:
 def is_authenticated(req: Request) -> tuple[bool, dict[str, Any]]:
     """Check whether the incoming request is authenticated."""
     cfg = load_config()
-    if os.environ.get("CASALITE_AUTH_DISABLED") == "1":
+    if os.environ.get("NEOSPACE_AUTH_DISABLED") == "1" or os.environ.get("CASALITE_AUTH_DISABLED") == "1":
         return True, {"sub": cfg["auth"].get("username", "admin"), "auth_enabled": False}
 
     auth_cfg = cfg.get("auth", {})

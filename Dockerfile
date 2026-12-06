@@ -22,9 +22,9 @@ RUN pip install --no-cache-dir --prefer-binary -r requirements.txt
 
 COPY . .
 
-ENV CASALITE_HOST=0.0.0.0
-ENV CASALITE_PORT=8080
-ENV CASALITE_DATA_DIR=/app/data
+ENV NEOSPACE_HOST=0.0.0.0
+ENV NEOSPACE_PORT=8080
+ENV NEOSPACE_DATA_DIR=/app/data
 
 EXPOSE 8080
 

@@ -4,7 +4,7 @@ set -euo pipefail
 # NeoSpace Easy Installer untuk Semua Linux (Dioptimalkan untuk Debian Bookworm ARM / STB HG680P)
 #
 # Pemasangan langsung dari GitHub (One-Liner):
-#   curl -fsSL https://raw.githubusercontent.com/<GITHUB_USER>/<REPO>/main/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/RooGhz720/neo_space/main/install.sh | sudo bash
 #
 # Atau dari folder lokal hasil git clone:
 #   sudo bash install.sh
@@ -12,8 +12,7 @@ set -euo pipefail
 # Opsi lain:
 #   sudo bash install.sh --uninstall
 
-# Ganti dengan username/repo GitHub Anda setelah di-upload:
-NEOSPACE_REPO="${NEOSPACE_REPO:-YOUR_GITHUB_USER/neospace}"
+NEOSPACE_REPO="${NEOSPACE_REPO:-RooGhz720/neo_space}"
 NEOSPACE_BRANCH="${NEOSPACE_BRANCH:-main}"
 
 APP_NAME="neospace"
@@ -23,7 +22,9 @@ ARCH="$(uname -m)"
 HOST_NAME="$(hostname -s 2>/dev/null || echo 'neospace')"
 
 # Port default 80 agar cukup buka http://<IP> atau http://<hostname>.local tanpa :port
-if [[ -n "${CASALITE_PORT:-}" ]]; then
+if [[ -n "${NEOSPACE_PORT:-}" ]]; then
+  PORT="${NEOSPACE_PORT}"
+elif [[ -n "${CASALITE_PORT:-}" ]]; then
   PORT="${CASALITE_PORT}"
 elif ss -tln 2>/dev/null | grep -qE '[:.]80\s'; then
   echo "[!] Port 80 sedang dipakai layanan lain, memakai port 8080."
@@ -45,11 +46,12 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-  echo "[*] Menghapus NeoSpace..."
-  systemctl disable --now "${APP_NAME}" >/dev/null 2>&1 || true
-  rm -f "/etc/systemd/system/${APP_NAME}.service"
-  rm -f "/etc/avahi/services/${APP_NAME}.service"
-  rm -f "/usr/local/bin/${APP_NAME}"
+  echo "[*] Menghapus NeoSpace (dan sisa layanan lama bila ada)..."
+  systemctl disable --now "${APP_NAME}" casalite >/dev/null 2>&1 || true
+  rm -f "/etc/systemd/system/${APP_NAME}.service" /etc/systemd/system/casalite.service
+  rm -f "/etc/avahi/services/${APP_NAME}.service" /etc/avahi/services/casalite.service
+  rm -f "/usr/local/bin/${APP_NAME}" /usr/local/bin/casalite
+  rm -rf /opt/casalite
   systemctl daemon-reload >/dev/null 2>&1 || true
   read -r -p "Hapus juga data konfigurasi di ${APP_DIR}/data? [y/N]: " DEL_DATA </dev/tty || DEL_DATA="n"
   if [[ "${DEL_DATA,,}" == "y" ]]; then
@@ -63,6 +65,7 @@ fi
 
 echo "=================================================="
 echo " NeoSpace Installer (Host: ${HOST_NAME}, Arch: ${ARCH})"
+echo " Repo: https://github.com/${NEOSPACE_REPO}"
 echo "=================================================="
 
 detect_pkg_mgr() {
@@ -134,10 +137,6 @@ trap cleanup_tmp EXIT
 if [[ -n "${SCRIPT_DIR}" && -f "${SCRIPT_DIR}/app.py" && -f "${SCRIPT_DIR}/requirements.txt" ]]; then
   SRC_DIR="${SCRIPT_DIR}"
 else
-  if [[ "${NEOSPACE_REPO}" == "YOUR_GITHUB_USER/neospace" ]]; then
-    echo "[!] Atur NEOSPACE_REPO terlebih dahulu (contoh: NEOSPACE_REPO=username/repo curl -fsSL ... | sudo bash)"
-    exit 1
-  fi
   echo "[*] Mengunduh NeoSpace dari GitHub (${NEOSPACE_REPO}@${NEOSPACE_BRANCH})..."
   TMP_CLONE="$(mktemp -d /tmp/neospace-src.XXXXXX)"
   TAR_URL="https://github.com/${NEOSPACE_REPO}/archive/refs/heads/${NEOSPACE_BRANCH}.tar.gz"
@@ -154,15 +153,23 @@ fi
 if [[ ! -f "${ENV_FILE}" ]]; then
   if [[ -f "${APP_DIR}/.env.example" ]]; then
     cp "${APP_DIR}/.env.example" "${ENV_FILE}"
-    sed -i "s/^CASALITE_PORT=.*/CASALITE_PORT=${PORT}/" "${ENV_FILE}"
+    sed -i "s/^NEOSPACE_PORT=.*/NEOSPACE_PORT=${PORT}/" "${ENV_FILE}"
   else
     cat >"${ENV_FILE}" <<EOF
-CASALITE_HOST=0.0.0.0
-CASALITE_PORT=${PORT}
-CASALITE_DATA_DIR=${APP_DIR}/data
+NEOSPACE_HOST=0.0.0.0
+NEOSPACE_PORT=${PORT}
+NEOSPACE_REPO=${NEOSPACE_REPO}
+NEOSPACE_BRANCH=${NEOSPACE_BRANCH}
+NEOSPACE_DATA_DIR=${APP_DIR}/data
 DOCKER_SOCKET=/var/run/docker.sock
 EOF
   fi
+fi
+
+# Catat commit hash terbaru dari GitHub agar fitur 'Update Sistem' di WebUI langsung akurat
+LATEST_SHA="$(curl -fsSL -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${NEOSPACE_REPO}/commits/${NEOSPACE_BRANCH}" 2>/dev/null | python3 -c "import sys,json; print((json.load(sys.stdin).get('sha') or '')[:7])" 2>/dev/null || true)"
+if [[ -n "${LATEST_SHA}" ]]; then
+  python3 -c "import json,time; open('${APP_DIR}/data/version.json','w').write(json.dumps({'version':'1.0.0','commit':'${LATEST_SHA}','updated_at':time.strftime('%Y-%m-%d %H:%M:%S'),'repo':'${NEOSPACE_REPO}','branch':'${NEOSPACE_BRANCH}'},indent=2))" || true
 fi
 
 echo "[4/6] Menyiapkan Python virtual environment (--system-site-packages)..."
@@ -173,7 +180,7 @@ fi
 
 echo "[5/6] Membuat service systemd, Avahi mDNS (${HOST_NAME}.local), & CLI '${APP_NAME}'..."
 systemctl disable --now casalite >/dev/null 2>&1 || true
-rm -f /etc/systemd/system/casalite.service
+rm -f /etc/systemd/system/casalite.service /etc/avahi/services/casalite.service
 if [[ -d /etc/avahi/services ]]; then
   cat >"/etc/avahi/services/${APP_NAME}.service" <<EOF
 <?xml version="1.0" standalone='no'?>

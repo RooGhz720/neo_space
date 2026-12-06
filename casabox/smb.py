@@ -14,8 +14,8 @@ from .filemanager import resolve_safe_path
 from .system import get_primary_ip
 
 SAMBA_MAIN_CONF = Path("/etc/samba/smb.conf")
-SAMBA_INCLUDE_CONF = Path("/etc/samba/casalite.conf")
-PREVIEW_CONF = DATA_DIR / "smb_casalite.conf"
+SAMBA_INCLUDE_CONF = Path("/etc/samba/neospace.conf")
+PREVIEW_CONF = DATA_DIR / "smb_neospace.conf"
 
 _SHARE_NAME_RE = re.compile(r"^[A-Za-z0-9 _.-]{1,48}$")
 _USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{1,30}$")
@@ -54,7 +54,7 @@ def get_smb_service_status() -> dict[str, Any]:
         "message": message,
         "ip_address": get_primary_ip(),
         "workgroup": smb_cfg.get("workgroup", "WORKGROUP"),
-        "server_string": smb_cfg.get("server_string", "CasaLite NAS"),
+        "server_string": smb_cfg.get("server_string", "NeoSpace NAS"),
         "config_preview_path": str(SAMBA_INCLUDE_CONF if ready else PREVIEW_CONF),
     }
 
@@ -80,7 +80,7 @@ def _sanitize_username(username: str) -> str:
 def render_samba_config(shares: list[dict[str, Any]]) -> str:
     """Generate the managed Samba include configuration text."""
     lines = [
-        "# Managed automatically by CasaLite - DO NOT EDIT MANUALLY",
+        "# Managed automatically by NeoSpace - DO NOT EDIT MANUALLY",
         "",
     ]
     for share in shares:
@@ -90,7 +90,7 @@ def render_samba_config(shares: list[dict[str, Any]]) -> str:
         path = share["path"]
         read_only = "yes" if share.get("read_only", False) else "no"
         browseable = "yes" if share.get("browseable", True) else "no"
-        comment = (share.get("comment") or f"CasaLite Share - {name}").replace("\n", " ")
+        comment = (share.get("comment") or f"NeoSpace Share - {name}").replace("\n", " ")
 
         lines.append(f"[{name}]")
         lines.append(f"   comment = {comment}")
@@ -142,13 +142,13 @@ def _ensure_linux_smb_user(username: str, password: str | None) -> None:
 
 
 def _ensure_include_in_main_smb_conf() -> None:
-    """Ensure /etc/samba/smb.conf includes /etc/samba/casalite.conf and map to guest."""
+    """Ensure /etc/samba/smb.conf includes /etc/samba/neospace.conf and map to guest."""
     include_line = f"include = {SAMBA_INCLUDE_CONF}"
     if not SAMBA_MAIN_CONF.exists():
         default_main = (
             "[global]\n"
             "   workgroup = WORKGROUP\n"
-            "   server string = CasaLite NAS\n"
+            "   server string = NeoSpace NAS\n"
             "   server role = standalone server\n"
             "   map to guest = Bad User\n"
             "   server min protocol = SMB2\n"
@@ -159,7 +159,7 @@ def _ensure_include_in_main_smb_conf() -> None:
         return
 
     content = SAMBA_MAIN_CONF.read_text(encoding="utf-8", errors="replace")
-    updated = content
+    updated = content.replace("include = /etc/samba/casalite.conf\n", "").replace("include = /etc/samba/casalite.conf", "")
     if "map to guest" not in content.lower():
         updated = updated.replace("[global]", "[global]\n   map to guest = Bad User", 1)
     if str(SAMBA_INCLUDE_CONF) not in updated:

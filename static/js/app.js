@@ -73,7 +73,7 @@ async function checkAuthAndStart() {
 
     await loadSettings(true);
     startClock();
-    await Promise.all([refreshSystemOverview(), refreshWeather(), loadDockerView(), loadSmbView()]);
+    await Promise.all([refreshSystemOverview(), refreshWeather(), loadDockerView(), loadSmbView(), checkSystemUpdateSilent()]);
 
     if (telemetryTimer) clearInterval(telemetryTimer);
     telemetryTimer = setInterval(refreshSystemOverview, 4000);
@@ -506,6 +506,85 @@ function bindContextPopoverEvents(grid) {
   });
 }
 
+async function checkSystemUpdateSilent() {
+  try {
+    const res = await apiFetch('/api/system/update/check');
+    const hasUpd = Boolean(res.online && res.update_available && res.current_commit !== 'unknown');
+    document.getElementById('dock-trigger-upd-dot')?.classList.toggle('hidden', !hasUpd);
+    document.getElementById('dock-menu-upd-dot')?.classList.toggle('hidden', !hasUpd);
+  } catch {
+    // ignore offline check
+  }
+}
+
+function openSystemUpdateModal() {
+  openModal(t('upd_modal_title'), `
+    <div id="upd-box" class="stack-form">
+      <div class="muted">${escapeHtml(t('upd_checking'))}</div>
+    </div>
+  `, (body) => {
+    const renderCheck = async () => {
+      const box = body.querySelector('#upd-box');
+      box.innerHTML = `<div class="muted">${escapeHtml(t('upd_checking'))}</div>`;
+      try {
+        const res = await apiFetch('/api/system/update/check');
+        const statusBadge = !res.online
+          ? `<span class="badge badge-warn">${escapeHtml(t('upd_offline'))} (${escapeHtml(res.error || '')})</span>`
+          : res.update_available
+            ? `<span class="badge badge-lock">${escapeHtml(t('upd_available'))}</span>`
+            : `<span class="badge badge-ok">${escapeHtml(t('upd_uptodate'))}</span>`;
+
+        box.innerHTML = `
+          <div>${statusBadge}</div>
+          <div class="muted">${escapeHtml(t('upd_repo'))}: <a href="${escapeHtml(res.repo_url)}" target="_blank" rel="noopener" style="color:#7dd3fc">${escapeHtml(res.repo)}</a> (${escapeHtml(res.branch)})</div>
+          <div class="glass-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+            <div><span class="muted">${escapeHtml(t('upd_current'))}:</span> <b>v${escapeHtml(res.current_version)}</b> (<code>${escapeHtml(res.current_commit)}</code>)</div>
+            ${res.online ? `<div><span class="muted">${escapeHtml(t('upd_latest'))}:</span> <code>${escapeHtml(res.latest_commit)}</code> — ${escapeHtml(res.latest_message || '')}</div>` : ''}
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+            <button id="btn-upd-recheck" class="btn btn-glass">${escapeHtml(t('upd_check_btn'))}</button>
+            <button id="btn-upd-apply" class="btn btn-primary" ${!res.online ? 'disabled' : ''}>${escapeHtml(t('upd_apply_btn'))}</button>
+          </div>
+        `;
+
+        box.querySelector('#btn-upd-recheck').addEventListener('click', renderCheck);
+        box.querySelector('#btn-upd-apply').addEventListener('click', async () => {
+          const applyBtn = box.querySelector('#btn-upd-apply');
+          applyBtn.disabled = true;
+          applyBtn.textContent = '...';
+          box.insertAdjacentHTML('beforeend', `<div id="upd-progress" class="muted">${escapeHtml(t('upd_applying'))}</div>`);
+          try {
+            const up = await apiFetch('/api/system/update/apply', { method: 'POST' });
+            if (up.ok && up.restarting) {
+              const prog = box.querySelector('#upd-progress');
+              if (prog) prog.textContent = t('upd_reloading');
+              const poll = setInterval(async () => {
+                try {
+                  const r = await fetch('/api/auth/status', { cache: 'no-store' });
+                  if (r.ok) {
+                    clearInterval(poll);
+                    window.location.reload();
+                  }
+                } catch {
+                  // waiting for service restart
+                }
+              }, 1500);
+            }
+          } catch (err) {
+            box.querySelector('#upd-progress')?.remove();
+            applyBtn.disabled = false;
+            applyBtn.textContent = t('upd_apply_btn');
+            toast(err.message, 'error');
+          }
+        });
+      } catch (err) {
+        box.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+      }
+    };
+    renderCheck();
+  });
+}
+
 function openChangePasswordModal() {
   openModal(t('pw_modal_title'), `
     <form id="modal-change-password-form" class="stack-form">
@@ -603,6 +682,10 @@ function bindGlobalEvents() {
     openChangePasswordModal();
   });
   document.getElementById('dock-btn-docker').addEventListener('click', () => switchView('docker'));
+  document.getElementById('dock-btn-update').addEventListener('click', () => {
+    document.getElementById('user-dock-menu').classList.add('hidden');
+    openSystemUpdateModal();
+  });
   document.getElementById('dock-btn-restart').addEventListener('click', () => {
     document.getElementById('user-dock-menu').classList.add('hidden');
     handlePowerCommand('reboot');

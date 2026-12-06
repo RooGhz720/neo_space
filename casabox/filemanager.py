@@ -51,7 +51,10 @@ def get_allowed_roots() -> list[dict[str, Any]]:
     cfg = load_config()
     roots: list[dict[str, Any]] = []
     seen: set[str] = set()
-    strict_roots = os.environ.get("CASALITE_STRICT_ROOTS") == "1"
+    strict_roots = (
+        os.environ.get("NEOSPACE_STRICT_ROOTS") == "1"
+        or os.environ.get("CASALITE_STRICT_ROOTS") == "1"
+    )
 
     for item in cfg.get("storage_roots", []):
         p = Path(item["path"]).resolve()
@@ -418,7 +421,7 @@ def save_uploaded_files(dest_dir_str: str, files: list[Any], overwrite: bool = F
 def create_temp_zip(paths: list[str]) -> str:
     """Create a temporary ZIP file containing selected files/directories."""
     resolved_items = [resolve_safe_path(p) for p in paths]
-    fd, tmp_zip = tempfile.mkstemp(prefix="casalite_", suffix=".zip")
+    fd, tmp_zip = tempfile.mkstemp(prefix="neospace_", suffix=".zip")
     os.close(fd)
     with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for item in resolved_items:

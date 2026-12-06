@@ -47,9 +47,24 @@ export const TRANSLATIONS = {
     dock_sys_setting: 'Pengaturan Sistem',
     dock_change_pass: 'Ganti Kata Sandi',
     dock_docker_mgr: 'Pengelola Docker',
+    dock_update_sys: 'Update Sistem',
     dock_restart: 'Mulai Ulang',
     dock_poweroff: 'Matikan Daya',
     dock_logout: 'Keluar',
+
+    // System Update Modal
+    upd_modal_title: 'Update Sistem NeoSpace',
+    upd_repo: 'Repositori GitHub',
+    upd_current: 'Terpasang',
+    upd_latest: 'Terbaru di GitHub',
+    upd_checking: 'Memeriksa pembaruan dari GitHub...',
+    upd_available: 'Pembaruan tersedia!',
+    upd_uptodate: 'Sistem sudah versi terbaru.',
+    upd_offline: 'Tidak dapat memeriksa GitHub.',
+    upd_check_btn: 'Periksa Pembaruan',
+    upd_apply_btn: 'Update Sekarang',
+    upd_applying: 'Mengunduh pembaruan & memulai ulang layanan...',
+    upd_reloading: 'Layanan aktif kembali, memuat ulang halaman...',
 
     // Password Modal
     pw_modal_title: 'Ganti Kata Sandi',
@@ -273,9 +288,24 @@ export const TRANSLATIONS = {
     dock_sys_setting: 'System Setting',
     dock_change_pass: 'Change Password',
     dock_docker_mgr: 'Docker Manager',
+    dock_update_sys: 'System Update',
     dock_restart: 'Restart',
     dock_poweroff: 'Poweroff',
     dock_logout: 'Logout',
+
+    // System Update Modal
+    upd_modal_title: 'NeoSpace System Update',
+    upd_repo: 'GitHub Repository',
+    upd_current: 'Installed',
+    upd_latest: 'Latest on GitHub',
+    upd_checking: 'Checking GitHub for updates...',
+    upd_available: 'Update available!',
+    upd_uptodate: 'System is already up to date.',
+    upd_offline: 'Unable to reach GitHub.',
+    upd_check_btn: 'Check for Updates',
+    upd_apply_btn: 'Update Now',
+    upd_applying: 'Downloading update & restarting service...',
+    upd_reloading: 'Service is back online, reloading page...',
 
     // Password Modal
     pw_modal_title: 'Change Password',

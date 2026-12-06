@@ -655,6 +655,15 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
   flex-wrap: wrap;
 }
 .dock-trigger-name { font-size: 0.86rem; font-weight: 600; }
+.upd-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+  margin-left: auto;
+  flex-shrink: 0;
+}
 
 .user-dock-menu {
   width: 260px;

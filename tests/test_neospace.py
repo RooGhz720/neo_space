@@ -1,4 +1,4 @@
-"""Comprehensive unit & API tests for CasaLite."""
+"""Comprehensive unit & API tests for NeoSpace."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from pathlib import Path
 
 # Configure isolated temporary data directory before importing casabox
 _TMP_DIR = tempfile.TemporaryDirectory()
-os.environ["CASALITE_DATA_DIR"] = _TMP_DIR.name
-os.environ["CASALITE_STRICT_ROOTS"] = "1"
+os.environ["NEOSPACE_DATA_DIR"] = _TMP_DIR.name
+os.environ["NEOSPACE_STRICT_ROOTS"] = "1"
 
 from app import create_app  # noqa: E402
 from casabox import config  # noqa: E402
 
 
-class CasaLiteTestCase(unittest.TestCase):
+class NeoSpaceTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = create_app()
@@ -37,20 +37,16 @@ class CasaLiteTestCase(unittest.TestCase):
         res = self.client.get("/api/system/overview")
         self.assertEqual(res.status_code, 401)
 
-        # Default credentials Majalengka / 24434 should work out of the box
         status = self.client.get("/api/auth/status").get_json()
         self.assertFalse(status["setup_required"])
 
-        # Wrong password rejected
         bad_login = self.client.post("/api/auth/login", json={"username": "Majalengka", "password": "wrong"})
         self.assertEqual(bad_login.status_code, 401)
 
-        # Default login succeeds
         ok_login = self.client.post("/api/auth/login", json={"username": "Majalengka", "password": "24434"})
         self.assertEqual(ok_login.status_code, 200)
         self.assertTrue(ok_login.get_json()["ok"])
 
-        # Authenticated request works
         sys_res = self.client.get("/api/system/overview")
         self.assertEqual(sys_res.status_code, 200)
         sys_data = sys_res.get_json()["system"]
@@ -67,16 +63,17 @@ class CasaLiteTestCase(unittest.TestCase):
         self.assertEqual(pwr_res.status_code, 200)
         self.assertTrue(pwr_res.get_json()["ok"])
 
-        # Logout blocks protected API
+        upd_res = self.client.get("/api/system/update/check")
+        self.assertEqual(upd_res.status_code, 200)
+        self.assertEqual(upd_res.get_json()["repo"], "RooGhz720/neo_space")
+
         self.client.post("/api/auth/logout")
         self.assertEqual(self.client.get("/api/settings").status_code, 401)
 
-        # Re-login succeeds and checks default display_name Aghisna
         re_login = self.client.post("/api/auth/login", json={"username": "Majalengka", "password": "24434"})
         self.assertEqual(re_login.status_code, 200)
         self.assertEqual(re_login.get_json()["display_name"], "Aghisna")
 
-        # Profile display name & avatar upload/reset
         prof = self.client.put("/api/auth/profile", json={"display_name": "Aghisna Dev"})
         self.assertEqual(prof.status_code, 200)
         self.assertEqual(prof.get_json()["display_name"], "Aghisna Dev")
@@ -108,7 +105,6 @@ class CasaLiteTestCase(unittest.TestCase):
         self.assertEqual(upd.get_json()["ui"]["language"], "en")
         self.assertEqual(upd.get_json()["ui"]["weather_city"], "Bandung")
 
-        # Upload custom SVG wallpaper
         fake_svg = (io.BytesIO(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>"), "custom.svg")
         up_res = self.client.post("/api/wallpapers/upload", data={"file": fake_svg}, content_type="multipart/form-data")
         self.assertEqual(up_res.status_code, 200)
@@ -119,11 +115,9 @@ class CasaLiteTestCase(unittest.TestCase):
         self._ensure_authenticated()
         root_path = str(config.DEFAULT_STORAGE_DIR)
 
-        # Path traversal blocked
         trav = self.client.get("/api/files/list", query_string={"path": str(Path(root_path).parent.parent)})
         self.assertEqual(trav.status_code, 400)
 
-        # Create folder & file
         mk = self.client.post("/api/files/mkdir", json={"path": root_path, "name": "TestDir"})
         self.assertEqual(mk.status_code, 200)
         dir_path = mk.get_json()["item"]["path"]
@@ -139,7 +133,6 @@ class CasaLiteTestCase(unittest.TestCase):
         self.assertEqual(rd.status_code, 200)
         self.assertEqual(rd.get_json()["content"], "Halo STB HG680P!")
 
-        # Upload file
         up = self.client.post(
             "/api/files/upload",
             data={"path": dir_path, "files": (io.BytesIO(b"binary-data"), "hello.bin")},
@@ -147,7 +140,6 @@ class CasaLiteTestCase(unittest.TestCase):
         )
         self.assertEqual(up.status_code, 200)
 
-        # Compress & extract ZIP
         cmp_res = self.client.post(
             "/api/files/compress",
             json={"paths": [file_path], "name": "backup.zip", "dest": dir_path},
@@ -158,12 +150,10 @@ class CasaLiteTestCase(unittest.TestCase):
         ext_res = self.client.post("/api/files/extract", json={"path": zip_path, "dest": dir_path})
         self.assertEqual(ext_res.status_code, 200)
 
-        # Search
         srch = self.client.get("/api/files/search", query_string={"path": root_path, "q": "notes"})
         self.assertEqual(srch.status_code, 200)
         self.assertGreaterEqual(len(srch.get_json()["items"]), 1)
 
-        # Starred folder toggle
         star1 = self.client.post("/api/files/starred", json={"path": dir_path, "name": "TestDir"})
         self.assertEqual(star1.status_code, 200)
         self.assertEqual(len(star1.get_json()["starred"]), 1)
@@ -171,14 +161,12 @@ class CasaLiteTestCase(unittest.TestCase):
         self.assertEqual(star2.status_code, 200)
         self.assertEqual(len(star2.get_json()["starred"]), 0)
 
-        # Rename & delete
         rn = self.client.post("/api/files/rename", json={"path": file_path, "new_name": "renamed.txt"})
         self.assertEqual(rn.status_code, 200)
 
         dl = self.client.post("/api/files/delete", json={"paths": [dir_path]})
         self.assertEqual(dl.status_code, 200)
 
-        # Cloud storage CRUD
         cl_add = self.client.post(
             "/api/cloud/remotes",
             json={"provider": "webdav", "name": "Nextcloud", "endpoint": "https://cloud.example.com/dav"},
@@ -194,7 +182,6 @@ class CasaLiteTestCase(unittest.TestCase):
         self._ensure_authenticated()
         root_path = str(config.DEFAULT_STORAGE_DIR)
 
-        # Password share
         priv = self.client.post(
             "/api/smb/shares",
             json={
@@ -209,7 +196,6 @@ class CasaLiteTestCase(unittest.TestCase):
         )
         self.assertEqual(priv.status_code, 200)
 
-        # Public share
         pub = self.client.post(
             "/api/smb/shares",
             json={
@@ -224,7 +210,6 @@ class CasaLiteTestCase(unittest.TestCase):
 
         listed = self.client.get("/api/smb/shares").get_json()
         self.assertEqual(len(listed["shares"]), 2)
-        # Ensure plaintext password is never returned
         for s in listed["shares"]:
             self.assertNotIn("password", s)
         conf = listed["generated_conf"]
@@ -234,7 +219,6 @@ class CasaLiteTestCase(unittest.TestCase):
         self.assertIn("[Film]", conf)
         self.assertIn("guest ok = yes", conf)
 
-        # Delete share
         sid = listed["shares"][0]["id"]
         dres = self.client.delete(f"/api/smb/shares/{sid}")
         self.assertEqual(dres.status_code, 200)
