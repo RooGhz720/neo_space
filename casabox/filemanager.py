@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import mimetypes
 import os
 import shutil
+import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
@@ -421,6 +423,163 @@ def write_text_content(file_path: str, content: str) -> dict[str, Any]:
         raise IsADirectoryError("Target adalah folder.")
     target.write_text(content, encoding="utf-8")
     return _entry_metadata(target)
+
+
+def _ratio_to_float(val: Any) -> float | None:
+    try:
+        if hasattr(val, "numerator") and hasattr(val, "denominator"):
+            return float(val.numerator) / float(val.denominator) if val.denominator else None
+        if isinstance(val, (tuple, list)) and len(val) == 2:
+            return float(val[0]) / float(val[1]) if val[1] else None
+        return float(val)
+    except Exception:
+        return None
+
+
+def _gps_to_decimal(coords: Any, ref: str) -> float | None:
+    try:
+        if not coords or len(coords) < 3:
+            return None
+        d = _ratio_to_float(coords[0])
+        m = _ratio_to_float(coords[1])
+        s = _ratio_to_float(coords[2])
+        if d is None or m is None or s is None:
+            return None
+        dec = d + m / 60.0 + s / 3600.0
+        if str(ref).upper() in {"S", "W"}:
+            dec = -dec
+        return round(dec, 6)
+    except Exception:
+        return None
+
+
+def get_media_metadata(target_path: str) -> dict[str, Any]:
+    """Extract image EXIF / dimensions and video stream metadata safely."""
+    resolved = resolve_safe_path(target_path)
+    if not resolved.exists() or not resolved.is_file():
+        raise FileNotFoundError("File tidak ditemukan.")
+
+    info = _entry_metadata(resolved)
+    cat = info["category"]
+
+    if cat == "image":
+        img_meta: dict[str, Any] = {"exif": {}}
+        try:
+            from PIL import ExifTags, Image
+
+            with Image.open(resolved) as img:
+                w, h = img.size
+                img_meta["width"] = w
+                img_meta["height"] = h
+                img_meta["format"] = img.format or info["ext"].lstrip(".").upper()
+                img_meta["mode"] = img.mode
+                if w and h:
+                    img_meta["megapixels"] = round((w * h) / 1_000_000, 2)
+
+                raw_exif = img.getexif() if hasattr(img, "getexif") else None
+                exif_out: dict[str, Any] = {}
+                if raw_exif:
+                    tag_lookup = ExifTags.TAGS
+                    flat: dict[str, Any] = {}
+                    for tag_id, val in raw_exif.items():
+                        tag_name = tag_lookup.get(tag_id, str(tag_id))
+                        flat[tag_name] = val
+                    if hasattr(raw_exif, "get_ifd"):
+                        try:
+                            for sub_id, val in raw_exif.get_ifd(0x8769).items():
+                                sub_name = tag_lookup.get(sub_id, str(sub_id))
+                                flat.setdefault(sub_name, val)
+                        except Exception:
+                            pass
+                        try:
+                            gps_ifd = raw_exif.get_ifd(0x8825)
+                            if gps_ifd:
+                                gps_tags = {ExifTags.GPSTAGS.get(k, str(k)): v for k, v in gps_ifd.items()}
+                                lat = _gps_to_decimal(gps_tags.get("GPSLatitude"), gps_tags.get("GPSLatitudeRef", "N"))
+                                lon = _gps_to_decimal(gps_tags.get("GPSLongitude"), gps_tags.get("GPSLongitudeRef", "E"))
+                                if lat is not None and lon is not None:
+                                    exif_out["gps"] = f"{lat}, {lon}"
+                        except Exception:
+                            pass
+
+                    make = str(flat.get("Make") or "").strip()
+                    model = str(flat.get("Model") or "").strip()
+                    camera = model if (make and make.lower() in model.lower()) else f"{make} {model}".strip()
+                    if camera:
+                        exif_out["camera"] = camera
+                    if flat.get("LensModel"):
+                        exif_out["lens"] = str(flat["LensModel"]).strip()
+                    dt = flat.get("DateTimeOriginal") or flat.get("DateTimeDigitized") or flat.get("DateTime")
+                    if dt:
+                        exif_out["taken_at"] = str(dt).strip()
+                    exp = _ratio_to_float(flat.get("ExposureTime"))
+                    if exp and exp > 0:
+                        exif_out["exposure"] = f"1/{round(1 / exp)} s" if exp < 1 else f"{round(exp, 2)} s"
+                    fn = _ratio_to_float(flat.get("FNumber"))
+                    if fn and fn > 0:
+                        exif_out["aperture"] = f"f/{round(fn, 1)}"
+                    iso = flat.get("ISOSpeedRatings") or flat.get("PhotographicSensitivity")
+                    if iso:
+                        iso_val = iso[0] if isinstance(iso, (tuple, list)) and iso else iso
+                        exif_out["iso"] = f"ISO {iso_val}"
+                    fl = _ratio_to_float(flat.get("FocalLength"))
+                    if fl and fl > 0:
+                        exif_out["focal_length"] = f"{round(fl, 1)} mm"
+                    if flat.get("Software"):
+                        exif_out["software"] = str(flat["Software"]).strip()
+                img_meta["exif"] = exif_out
+        except Exception:
+            pass
+        info["media"] = img_meta
+        return info
+
+    if cat == "video":
+        vid_meta: dict[str, Any] = {}
+        ffprobe = shutil.which("ffprobe")
+        if ffprobe:
+            try:
+                res = subprocess.run(
+                    [
+                        ffprobe,
+                        "-v",
+                        "quiet",
+                        "-print_format",
+                        "json",
+                        "-show_format",
+                        "-show_streams",
+                        str(resolved),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    probe = json.loads(res.stdout)
+                    fmt = probe.get("format") or {}
+                    if fmt.get("duration"):
+                        vid_meta["duration"] = round(float(fmt["duration"]), 2)
+                    if fmt.get("bit_rate"):
+                        vid_meta["bit_rate"] = int(fmt["bit_rate"])
+                    for st in probe.get("streams") or []:
+                        if st.get("codec_type") == "video" and "video_codec" not in vid_meta:
+                            vid_meta["video_codec"] = st.get("codec_name", "").upper()
+                            vid_meta["width"] = st.get("width")
+                            vid_meta["height"] = st.get("height")
+                            fps_raw = str(st.get("r_frame_rate") or "")
+                            if "/" in fps_raw:
+                                num, den = fps_raw.split("/", 1)
+                                if float(den or 0) > 0:
+                                    vid_meta["fps"] = round(float(num) / float(den), 2)
+                        elif st.get("codec_type") == "audio" and "audio_codec" not in vid_meta:
+                            vid_meta["audio_codec"] = st.get("codec_name", "").upper()
+            except Exception:
+                pass
+        info["media"] = vid_meta
+        return info
+
+    info["media"] = {}
+    return info
 
 
 def _sync_references_on_relocate(old_path: Path, new_path: Path) -> None:

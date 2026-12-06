@@ -444,6 +444,15 @@ def create_app() -> Flask:
         except (ValueError, PermissionError, FileNotFoundError) as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
 
+    @app.get("/api/files/media-info")
+    @auth.require_auth
+    def api_files_media_info():
+        try:
+            data = filemanager.get_media_metadata(request.args.get("path", ""))
+            return jsonify({"ok": True, "media_info": data})
+        except (ValueError, PermissionError, FileNotFoundError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
     @app.put("/api/files/write")
     @auth.require_auth
     def api_files_write():

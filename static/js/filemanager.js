@@ -141,7 +141,7 @@ async function showSmbMode() {
   document.getElementById('fm-file-actions-bar').classList.add('hidden');
   document.getElementById('fm-smb-panel').classList.remove('hidden');
   document.getElementById('fm-item-count').textContent = `${fmState.smbShares.length}`;
-  document.getElementById('fm-breadcrumbs').innerHTML = `<span class="crumb-btn">${escapeHtml(t('smb_title'))}</span>`;
+  document.getElementById('fm-breadcrumbs').innerHTML = '';
   document.getElementById('fm-capacity-text').textContent = '-';
   renderSidebar();
   await loadSmbView();
@@ -860,22 +860,295 @@ function openAddCloudModal() {
   });
 }
 
+function formatDuration(seconds) {
+  const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const pad = (v) => String(v).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function renderMediaMetaItems(entries, emptyHint = '') {
+  if (!entries.length) {
+    return emptyHint ? `<div class="muted">${escapeHtml(emptyHint)}</div>` : '';
+  }
+  return `
+    <div class="media-meta-grid">
+      ${entries
+        .map(
+          ([lbl, val]) => `
+            <div class="media-meta-item">
+              <span>${escapeHtml(lbl)}</span>
+              <strong>${escapeHtml(val)}</strong>
+            </div>`
+        )
+        .join('')}
+    </div>`;
+}
+
+function openPhotoViewer(startItem) {
+  const photos = getFilteredSortedItems().filter((x) => x.category === 'image');
+  const list = photos.length ? photos : [startItem];
+  let idx = Math.max(0, list.findIndex((x) => x.path === startItem.path));
+  let slideTimer = null;
+  let showInfo = true;
+  let loadSeq = 0;
+
+  const firstDl = `/api/files/download?path=${encodeURIComponent(list[idx].path)}`;
+  const firstInline = `${firstDl}&inline=1`;
+
+  openModal(
+    list[idx].name,
+    `
+      <div class="fm-photo-stage">
+        <img id="fm-photo-img" class="preview-media" src="${firstInline}" alt="${escapeHtml(list[idx].name)}" />
+      </div>
+      <div class="media-controls-bar">
+        <div class="media-controls-group">
+          <button id="fm-photo-prev" type="button" class="btn btn-sm btn-glass" ${list.length <= 1 ? 'disabled' : ''}>‹ ${escapeHtml(t('media_prev_photo'))}</button>
+          <button id="fm-photo-slideshow" type="button" class="btn btn-sm btn-primary" ${list.length <= 1 ? 'disabled' : ''}>▶ ${escapeHtml(t('media_slideshow_start'))}</button>
+          <button id="fm-photo-next" type="button" class="btn btn-sm btn-glass" ${list.length <= 1 ? 'disabled' : ''}>${escapeHtml(t('media_next_photo'))} ›</button>
+          <span id="fm-photo-counter" class="media-time-pill">${idx + 1} / ${list.length}</span>
+        </div>
+        <div class="media-controls-group">
+          <button id="fm-photo-exif-btn" type="button" class="btn btn-sm btn-glass">ℹ ${escapeHtml(t('media_exif'))}</button>
+          <a id="fm-photo-dl" class="btn btn-sm btn-primary" href="${firstDl}">${escapeHtml(t('fm_download'))}</a>
+        </div>
+      </div>
+      <div id="fm-photo-meta-panel" class="media-meta-card"></div>
+    `,
+    (body) => {
+      const imgEl = body.querySelector('#fm-photo-img');
+      const counterEl = body.querySelector('#fm-photo-counter');
+      const dlEl = body.querySelector('#fm-photo-dl');
+      const slideBtn = body.querySelector('#fm-photo-slideshow');
+      const metaPanel = body.querySelector('#fm-photo-meta-panel');
+
+      const loadPhotoAt = async (targetIdx) => {
+        idx = ((targetIdx % list.length) + list.length) % list.length;
+        const cur = list[idx];
+        const dlUrl = `/api/files/download?path=${encodeURIComponent(cur.path)}`;
+        const inlineUrl = `${dlUrl}&inline=1`;
+
+        const titleEl = document.getElementById('modal-title');
+        if (titleEl) titleEl.textContent = cur.name;
+        imgEl.src = inlineUrl;
+        imgEl.alt = cur.name;
+        dlEl.href = dlUrl;
+        counterEl.textContent = `${idx + 1} / ${list.length}`;
+
+        const seq = ++loadSeq;
+        metaPanel.innerHTML = `<div class="muted">${escapeHtml(cur.name)} · ${formatBytes(cur.size)}</div>`;
+        try {
+          const res = await apiFetch(`/api/files/media-info?path=${encodeURIComponent(cur.path)}`);
+          if (seq !== loadSeq) return;
+          const m = res.media_info?.media || {};
+          const exif = m.exif || {};
+          const entries = [
+            [t('media_size'), formatBytes(cur.size)],
+            [t('media_format'), m.format || (cur.ext || '').replace('.', '').toUpperCase() || 'IMG'],
+          ];
+          if (m.width && m.height) {
+            entries.push([t('media_resolution'), `${m.width} × ${m.height}${m.megapixels ? ` (${m.megapixels} MP)` : ''}`]);
+          }
+          if (exif.camera) entries.push([t('media_camera'), exif.camera]);
+          if (exif.lens) entries.push([t('media_lens'), exif.lens]);
+          if (exif.taken_at) entries.push([t('media_taken'), exif.taken_at]);
+          if (exif.aperture) entries.push(['Aperture', exif.aperture]);
+          if (exif.exposure) entries.push(['Exposure', exif.exposure]);
+          if (exif.iso) entries.push(['ISO', exif.iso]);
+          if (exif.focal_length) entries.push(['Focal', exif.focal_length]);
+          if (exif.gps) entries.push(['GPS', exif.gps]);
+          if (exif.software) entries.push(['Software', exif.software]);
+
+          const hasExifTags = Object.keys(exif).length > 0;
+          metaPanel.innerHTML =
+            renderMediaMetaItems(entries) +
+            (!hasExifTags ? `<div class="muted">${escapeHtml(t('media_no_exif'))}</div>` : '');
+        } catch {
+          // keep basic stats on fallback
+        }
+      };
+
+      const toggleSlideshow = () => {
+        if (list.length <= 1) return;
+        if (slideTimer) {
+          clearInterval(slideTimer);
+          slideTimer = null;
+          slideBtn.textContent = `▶ ${t('media_slideshow_start')}`;
+          slideBtn.classList.replace('btn-danger', 'btn-primary');
+        } else {
+          slideBtn.textContent = `⏸ ${t('media_slideshow_stop')}`;
+          slideBtn.classList.replace('btn-primary', 'btn-danger');
+          slideTimer = setInterval(() => loadPhotoAt(idx + 1), 3000);
+        }
+      };
+
+      body.querySelector('#fm-photo-prev').addEventListener('click', () => loadPhotoAt(idx - 1));
+      body.querySelector('#fm-photo-next').addEventListener('click', () => loadPhotoAt(idx + 1));
+      slideBtn.addEventListener('click', toggleSlideshow);
+      body.querySelector('#fm-photo-exif-btn').addEventListener('click', () => {
+        showInfo = !showInfo;
+        metaPanel.classList.toggle('hidden', !showInfo);
+      });
+
+      const onKey = (e) => {
+        if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.key === 'ArrowLeft' && list.length > 1) loadPhotoAt(idx - 1);
+        else if (e.key === 'ArrowRight' && list.length > 1) loadPhotoAt(idx + 1);
+        else if (e.key === ' ' && list.length > 1) {
+          e.preventDefault();
+          toggleSlideshow();
+        }
+      };
+      document.addEventListener('keydown', onKey);
+      body._cleanupMedia = () => {
+        if (slideTimer) clearInterval(slideTimer);
+        document.removeEventListener('keydown', onKey);
+      };
+
+      loadPhotoAt(idx);
+    },
+    () => {
+      document.getElementById('modal-body')?._cleanupMedia?.();
+    }
+  );
+}
+
+function openVideoPlayer(item) {
+  const dlUrl = `/api/files/download?path=${encodeURIComponent(item.path)}`;
+  const inlineUrl = `${dlUrl}&inline=1`;
+  let probeMeta = null;
+  let showInfo = true;
+
+  openModal(
+    item.name,
+    `
+      <video id="fm-video-el" class="preview-media" controls autoplay src="${inlineUrl}"></video>
+      <div class="media-controls-bar">
+        <div class="media-controls-group">
+          <button id="fm-vid-back5" type="button" class="btn btn-sm btn-glass">⏮ ${escapeHtml(t('media_prev_5s'))}</button>
+          <button id="fm-vid-toggle" type="button" class="btn btn-sm btn-primary">⏸ ${escapeHtml(t('media_pause'))}</button>
+          <button id="fm-vid-fwd5" type="button" class="btn btn-sm btn-glass">${escapeHtml(t('media_next_5s'))} ⏭</button>
+          <span id="fm-vid-time" class="media-time-pill">00:00 / 00:00</span>
+        </div>
+        <div class="media-controls-group">
+          <button id="fm-vid-info-btn" type="button" class="btn btn-sm btn-glass">ℹ ${escapeHtml(t('media_info'))}</button>
+          <a class="btn btn-sm btn-glass" href="${dlUrl}">${escapeHtml(t('fm_download'))}</a>
+        </div>
+      </div>
+      <div id="fm-video-meta-panel" class="media-meta-card"></div>
+    `,
+    (body) => {
+      const video = body.querySelector('#fm-video-el');
+      const toggleBtn = body.querySelector('#fm-vid-toggle');
+      const timeEl = body.querySelector('#fm-vid-time');
+      const metaPanel = body.querySelector('#fm-video-meta-panel');
+
+      const renderVideoMeta = () => {
+        const w = video.videoWidth || probeMeta?.width;
+        const h = video.videoHeight || probeMeta?.height;
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : probeMeta?.duration;
+        const entries = [
+          [t('media_size'), formatBytes(item.size)],
+          [t('media_format'), (item.ext || '').replace('.', '').toUpperCase() || item.mime || 'VIDEO'],
+        ];
+        if (w && h) entries.push([t('media_resolution'), `${w} × ${h}`]);
+        if (dur) entries.push([t('media_duration'), formatDuration(dur)]);
+        if (probeMeta?.video_codec || probeMeta?.audio_codec) {
+          const codecs = [probeMeta.video_codec, probeMeta.audio_codec].filter(Boolean).join(' / ');
+          entries.push([t('media_codec'), codecs]);
+        }
+        if (probeMeta?.fps) entries.push(['FPS', `${probeMeta.fps} fps`]);
+        if (probeMeta?.bit_rate) entries.push(['Bitrate', `${Math.round(probeMeta.bit_rate / 1000)} kbps`]);
+        metaPanel.innerHTML = renderMediaMetaItems(entries);
+      };
+
+      const syncPlayState = () => {
+        toggleBtn.textContent = video.paused ? `▶ ${t('media_play')}` : `⏸ ${t('media_pause')}`;
+      };
+      const syncTime = () => {
+        const cur = formatDuration(video.currentTime || 0);
+        const tot = formatDuration(Number.isFinite(video.duration) ? video.duration : (probeMeta?.duration || 0));
+        timeEl.textContent = `${cur} / ${tot}`;
+      };
+
+      const seekDelta = (delta) => {
+        const dur = Number.isFinite(video.duration) ? video.duration : Infinity;
+        video.currentTime = Math.max(0, Math.min(dur, (video.currentTime || 0) + delta));
+        syncTime();
+      };
+      const togglePlay = () => {
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+      };
+
+      body.querySelector('#fm-vid-back5').addEventListener('click', () => seekDelta(-5));
+      body.querySelector('#fm-vid-fwd5').addEventListener('click', () => seekDelta(5));
+      toggleBtn.addEventListener('click', togglePlay);
+      body.querySelector('#fm-vid-info-btn').addEventListener('click', () => {
+        showInfo = !showInfo;
+        metaPanel.classList.toggle('hidden', !showInfo);
+      });
+
+      video.addEventListener('play', syncPlayState);
+      video.addEventListener('pause', syncPlayState);
+      video.addEventListener('timeupdate', syncTime);
+      video.addEventListener('loadedmetadata', () => {
+        syncTime();
+        renderVideoMeta();
+      });
+
+      const onKey = (e) => {
+        if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          seekDelta(-5);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          seekDelta(5);
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          togglePlay();
+        }
+      };
+      document.addEventListener('keydown', onKey);
+      body._cleanupMedia = () => {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+        } catch {
+          // ignore
+        }
+        document.removeEventListener('keydown', onKey);
+      };
+
+      renderVideoMeta();
+      apiFetch(`/api/files/media-info?path=${encodeURIComponent(item.path)}`)
+        .then((res) => {
+          probeMeta = res.media_info?.media || {};
+          renderVideoMeta();
+          syncTime();
+        })
+        .catch(() => {});
+    },
+    () => {
+      document.getElementById('modal-body')?._cleanupMedia?.();
+    }
+  );
+}
+
 async function openPreviewOrEditor(item) {
   const inlineUrl = `/api/files/download?path=${encodeURIComponent(item.path)}&inline=1`;
   const dlUrl = `/api/files/download?path=${encodeURIComponent(item.path)}`;
 
   if (item.category === 'image') {
-    openModal(item.name, `
-      <img class="preview-media" src="${inlineUrl}" alt="${escapeHtml(item.name)}" />
-      <div style="display:flex;justify-content:flex-end"><a class="btn btn-primary" href="${dlUrl}">${escapeHtml(t('fm_download'))}</a></div>
-    `);
+    openPhotoViewer(item);
     return;
   }
   if (item.category === 'video') {
-    openModal(item.name, `
-      <video class="preview-media" controls autoplay src="${inlineUrl}"></video>
-      <div style="display:flex;justify-content:flex-end"><a class="btn btn-glass" href="${dlUrl}">${escapeHtml(t('fm_download'))}</a></div>
-    `);
+    openVideoPlayer(item);
     return;
   }
   if (item.category === 'audio') {

@@ -176,6 +176,22 @@ class NeoSpaceTestCase(unittest.TestCase):
         rn = self.client.post("/api/files/rename", json={"path": file_path, "new_name": "renamed.txt"})
         self.assertEqual(rn.status_code, 200)
 
+        from PIL import Image
+
+        exif_img = Path(dir_path) / "photo_exif.jpg"
+        im = Image.new("RGB", (64, 48), color=(40, 120, 220))
+        exif = im.getexif()
+        exif[0x010F] = "NeoCam"
+        exif[0x0110] = "HG680P Pro"
+        im.save(exif_img, format="JPEG", exif=exif)
+
+        mi_res = self.client.get("/api/files/media-info", query_string={"path": str(exif_img)})
+        self.assertEqual(mi_res.status_code, 200)
+        mi = mi_res.get_json()["media_info"]
+        self.assertEqual(mi["media"]["width"], 64)
+        self.assertEqual(mi["media"]["height"], 48)
+        self.assertEqual(mi["media"]["exif"]["camera"], "NeoCam HG680P Pro")
+
         dl = self.client.post("/api/files/delete", json={"paths": [dir_path]})
         self.assertEqual(dl.status_code, 200)
 

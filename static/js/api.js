@@ -70,7 +70,17 @@ export function formatUptime(sec) {
   return `${m} menit`;
 }
 
-export function openModal(title, htmlContent, onMount) {
+let activeModalOnClose = null;
+
+export function openModal(title, htmlContent, onMount, onClose = null) {
+  if (typeof activeModalOnClose === 'function') {
+    try {
+      activeModalOnClose();
+    } catch {
+      // ignore cleanup error
+    }
+  }
+  activeModalOnClose = typeof onClose === 'function' ? onClose : null;
   const backdrop = document.getElementById('modal-backdrop');
   const titleEl = document.getElementById('modal-title');
   const bodyEl = document.getElementById('modal-body');
@@ -83,6 +93,15 @@ export function openModal(title, htmlContent, onMount) {
 }
 
 export function closeModal() {
+  if (typeof activeModalOnClose === 'function') {
+    const fn = activeModalOnClose;
+    activeModalOnClose = null;
+    try {
+      fn();
+    } catch {
+      // ignore cleanup error
+    }
+  }
   document.getElementById('modal-backdrop').classList.add('hidden');
   document.getElementById('modal-body').innerHTML = '';
 }

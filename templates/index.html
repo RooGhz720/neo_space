@@ -231,7 +231,7 @@
           <div class="zfiles-nav-group">
             <button class="zfiles-nav-item" id="btn-fm-shared-smb">
               <span class="zfiles-nav-ico">⇄</span>
-              <span data-i18n="fm_shared_smb">Berbagi (SMB)</span>
+              <span data-i18n="fm_shared_smb">Atur Sharing</span>
             </button>
             <div id="fm-smb-quick-list" class="zfiles-nav-group"></div>
           </div>
@@ -307,14 +307,9 @@
           <div id="fm-items-container" class="zfiles-items grid-mode"></div>
 
           <div id="fm-smb-panel" class="zfiles-smb-panel hidden">
-            <div class="zfiles-smb-head">
-              <div>
-                <h4 data-i18n="smb_title">Shared via Samba (SMB)</h4>
-                <p id="smb-status-inline" class="zfiles-subtext">...</p>
-              </div>
+            <div class="zfiles-smb-head" style="justify-content:flex-end">
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button id="btn-smb-refresh" class="zfiles-btn" data-i18n="smb_refresh">Refresh</button>
-                <button id="btn-smb-add" class="zfiles-import-btn" data-i18n="smb_add">+ Tambah SMB Share</button>
               </div>
             </div>
             <div id="smb-shares-list" class="zfiles-smb-list"></div>
