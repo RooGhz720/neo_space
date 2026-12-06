@@ -346,6 +346,18 @@ def create_app() -> Flask:
             }
         )
 
+    @app.get("/api/storage/overview")
+    @auth.require_auth
+    def api_storage_overview():
+        return jsonify(
+            {
+                "ok": True,
+                "disks": system.list_storage_disks(),
+                "unmounted_disks": system.list_unmounted_partitions(),
+                "drives": system.list_physical_drives(),
+            }
+        )
+
     @app.post("/api/storage/mount")
     @auth.require_auth
     def api_storage_mount():
@@ -362,6 +374,21 @@ def create_app() -> Flask:
         data = request.get_json(silent=True) or {}
         try:
             res = system.unmount_partition(data.get("mountpoint", ""))
+            return jsonify({"ok": True, **res})
+        except (ValueError, PermissionError, RuntimeError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    @app.post("/api/storage/format")
+    @auth.require_auth
+    def api_storage_format():
+        data = request.get_json(silent=True) or {}
+        try:
+            res = system.format_partition(
+                data.get("device", ""),
+                data.get("fstype", ""),
+                label=data.get("label", ""),
+                remount=bool(data.get("remount", True)),
+            )
             return jsonify({"ok": True, **res})
         except (ValueError, PermissionError, RuntimeError) as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400

@@ -333,7 +333,7 @@ function renderSidebarStorage(disks, unmounted = []) {
   const sig =
     getLang() +
     '|' +
-    (disks || []).map((d) => `${d.mountpoint}:${d.used}:${d.total}:${d.kind}`).join(',') +
+    (disks || []).map((d) => `${d.mountpoint}:${d.used}:${d.total}:${d.kind}:${d.healthy}`).join(',') +
     '|u:' +
     (unmounted || []).map((u) => `${u.device}:${u.fstype}:${u.size}`).join(',');
   if (state.lastStorageSig === sig) {
@@ -345,21 +345,22 @@ function renderSidebarStorage(disks, unmounted = []) {
     .map((d) => {
       const isExt = d.kind === 'external';
       const ico = isExt ? SVG_DRIVE_USB : SVG_DRIVE_INT;
-      const kindLabel = isExt ? t('storage_external') : t('storage_internal');
-      const fsTag = d.fstype ? ` · ${escapeHtml(String(d.fstype).toUpperCase())}` : '';
+      const isHealthy = d.healthy !== false;
+      const healthLabel = isHealthy ? t('storage_healthy') : t('storage_unhealthy');
+      const fillClass = Number(d.percent) >= 88 ? 'mini-bar-fill danger-fill' : 'mini-bar-fill';
       return `
-        <div class="storage-mini-card" data-open-storage="${escapeHtml(d.mountpoint)}" title="${escapeHtml(d.mountpoint)}">
+        <div class="storage-mini-card" title="${escapeHtml(d.mountpoint)}">
           <div class="storage-mini-top">
             <div class="storage-mini-ico">${ico}</div>
             <div style="min-width:0;flex:1">
               <div class="storage-mini-title">
-                ${escapeHtml(d.name)}
-                <span class="storage-badge-health">${escapeHtml(kindLabel)}${fsTag} · ${escapeHtml(t('storage_healthy'))}</span>
+                <span class="storage-mini-name">${escapeHtml(d.name)}</span>
+                <span class="storage-badge-health ${isHealthy ? '' : 'warn'}">${escapeHtml(healthLabel)}</span>
               </div>
               <div class="storage-mini-cap">${escapeHtml(t('storage_used'))}: ${formatBytes(d.used)} · ${escapeHtml(t('storage_total'))}: ${formatBytes(d.total)}</div>
             </div>
           </div>
-          <div class="mini-bar-track"><div class="mini-bar-fill" style="width:${Math.min(100, d.percent)}%"></div></div>
+          <div class="mini-bar-track"><div class="${fillClass}" style="width:${Math.min(100, d.percent)}%"></div></div>
         </div>
       `;
     })
@@ -367,15 +368,14 @@ function renderSidebarStorage(disks, unmounted = []) {
 
   const unmountedHtml = (unmounted || [])
     .map((u) => {
-      const fsTag = String(u.fstype || '').toUpperCase();
       return `
-        <div class="storage-mini-card" data-mount-device="${escapeHtml(u.device)}" title="${escapeHtml(u.device)}">
+        <div class="storage-mini-card" title="${escapeHtml(u.device)}">
           <div class="storage-mini-top">
             <div class="storage-mini-ico">${SVG_DRIVE_USB}</div>
             <div style="min-width:0;flex:1">
               <div class="storage-mini-title">
-                ${escapeHtml(u.name)}
-                <span class="storage-badge-health">${escapeHtml(fsTag)} · ${escapeHtml(t('fm_mount'))}</span>
+                <span class="storage-mini-name">${escapeHtml(u.name)}</span>
+                <span class="storage-badge-health warn">${escapeHtml(t('storage_unmounted'))}</span>
               </div>
               <div class="storage-mini-cap">${escapeHtml(u.device)} · ${formatBytes(u.size)}</div>
             </div>
@@ -386,22 +386,219 @@ function renderSidebarStorage(disks, unmounted = []) {
     .join('');
 
   container.innerHTML = mountedHtml + unmountedHtml;
+}
 
-  container.querySelectorAll('[data-open-storage]').forEach((card) => {
-    card.addEventListener('click', () => switchView('files', { path: card.dataset.openStorage }));
-  });
-  container.querySelectorAll('[data-mount-device]').forEach((card) => {
-    card.addEventListener('click', async () => {
-      try {
-        const res = await apiFetch('/api/storage/mount', { method: 'POST', body: { device: card.dataset.mountDevice } });
-        toast(t('fm_mounted_ok'));
-        await refreshSystemOverview();
-        switchView('files', { path: res.mountpoint });
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-    });
-  });
+function openStorageManagerModal(initialTab = 'storage') {
+  let activeTab = initialTab;
+  let formatTarget = null;
+
+  openModal(
+    t('storage_mgr_title'),
+    `<div id="sm-root" class="stack-form"><div class="muted">${escapeHtml(t('storage_loading'))}</div></div>`,
+    (body) => {
+      const renderManager = async () => {
+        const root = body.querySelector('#sm-root');
+        if (!root) return;
+        try {
+          const res = await apiFetch('/api/storage/overview');
+          const disks = res.disks || [];
+          const drives = res.drives || [];
+
+          const formatFormHtml = formatTarget
+            ? `
+              <form id="sm-format-form" class="sm-card" style="border-color:rgba(248,113,113,0.45)">
+                <div style="font-weight:600;color:#fca5a5">${escapeHtml(t('storage_format_title'))}: ${escapeHtml(formatTarget.name)} (${escapeHtml(formatTarget.device)})</div>
+                <div class="muted" style="color:#fecaca">${escapeHtml(t('storage_format_warn'))}</div>
+                <div class="two-col-grid">
+                  <div class="form-group">
+                    <label>${escapeHtml(t('storage_format_fs'))}</label>
+                    <select id="sm-fmt-fs">
+                      <option value="ext4">ext4</option>
+                      <option value="exfat">exFAT</option>
+                      <option value="vfat">FAT32 (vfat)</option>
+                      <option value="ntfs">NTFS</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>${escapeHtml(t('storage_format_label'))}</label>
+                    <input id="sm-fmt-label" type="text" placeholder="DATA" />
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;justify-content:flex-end">
+                  <button type="button" id="sm-fmt-cancel" class="btn btn-sm btn-glass">${escapeHtml(t('fm_cancel'))}</button>
+                  <button type="submit" class="btn btn-sm btn-danger">${escapeHtml(t('storage_format_confirm'))}</button>
+                </div>
+              </form>
+            `
+            : '';
+
+          const storageCardsHtml = disks.length
+            ? disks
+                .map((d) => {
+                  const ico = d.kind === 'external' ? SVG_DRIVE_USB : SVG_DRIVE_INT;
+                  const fsName = (d.fstype || '-').toUpperCase();
+                  const osBadge = d.is_os
+                    ? `<span class="badge badge-lock">${escapeHtml(t('storage_os_badge'))}</span>`
+                    : `<span class="badge ${d.healthy !== false ? 'badge-ok' : 'badge-warn'}">${escapeHtml(d.healthy !== false ? t('storage_healthy') : t('storage_unhealthy'))}</span>`;
+                  const fillClass = Number(d.percent) >= 88 ? 'mini-bar-fill danger-fill' : 'mini-bar-fill';
+                  const canEject = !d.is_os && (d.mountpoint.startsWith('/media/') || d.mountpoint.startsWith('/mnt/'));
+                  const canFormat = !d.is_os && String(d.device || '').startsWith('/dev/');
+                  return `
+                    <div class="sm-card">
+                      <div class="sm-card-head">
+                        <div class="sm-card-left">
+                          <div class="sm-card-ico">${ico}</div>
+                          <div style="min-width:0">
+                            <div class="sm-card-title">${escapeHtml(d.name)} ${osBadge}</div>
+                            <div class="sm-card-sub">${escapeHtml(t('storage_single_drive'))}, ${escapeHtml(fsName)}</div>
+                            <div class="sm-card-sub">${escapeHtml(d.device || d.mountpoint)} | ${escapeHtml(t('storage_avail_of'))}: ${formatBytes(d.free)} (${escapeHtml(t('storage_of'))}: ${formatBytes(d.total)})</div>
+                          </div>
+                        </div>
+                        <div class="sm-card-actions">
+                          ${canFormat ? `<button type="button" class="btn btn-sm btn-glass" data-sm-format="${escapeHtml(d.device)}" data-sm-name="${escapeHtml(d.name)}">${escapeHtml(t('storage_format_btn'))}</button>` : ''}
+                          ${canEject ? `<button type="button" class="btn btn-sm btn-danger" data-sm-eject="${escapeHtml(d.mountpoint)}">${escapeHtml(t('storage_remove_btn'))}</button>` : ''}
+                        </div>
+                      </div>
+                      <div class="mini-bar-track"><div class="${fillClass}" style="width:${Math.min(100, d.percent)}%"></div></div>
+                    </div>
+                  `;
+                })
+                .join('')
+            : `<div class="muted">${escapeHtml(t('storage_empty'))}</div>`;
+
+          const driveCardsHtml = drives.length
+            ? drives
+                .map((dr) => {
+                  const ico = dr.removable ? SVG_DRIVE_USB : SVG_DRIVE_INT;
+                  const fsName = (dr.fstype || '-').toUpperCase();
+                  const statusBadge = dr.is_os
+                    ? `<span class="badge badge-lock">${escapeHtml(t('storage_os_badge'))}</span>`
+                    : dr.mounted
+                      ? `<span class="badge badge-ok">${escapeHtml(t('storage_mounted_badge'))}</span>`
+                      : `<span class="badge badge-warn">${escapeHtml(t('storage_unmounted'))}</span>`;
+                  const canMount = !dr.mounted && String(dr.device || '').startsWith('/dev/');
+                  const canEject = dr.mounted && !dr.is_os && (dr.mountpoint.startsWith('/media/') || dr.mountpoint.startsWith('/mnt/'));
+                  const canFormat = !dr.is_os && String(dr.device || '').startsWith('/dev/');
+                  return `
+                    <div class="sm-card">
+                      <div class="sm-card-head">
+                        <div class="sm-card-left">
+                          <div class="sm-card-ico">${ico}</div>
+                          <div style="min-width:0">
+                            <div class="sm-card-title">${escapeHtml(dr.name)} ${statusBadge}</div>
+                            <div class="sm-card-sub">${escapeHtml(dr.device)}${dr.model ? ` · ${escapeHtml(dr.model)}` : ''}</div>
+                            <div class="sm-card-sub">${formatBytes(dr.size)} · ${escapeHtml(fsName)}${dr.mountpoint ? ` · ${escapeHtml(dr.mountpoint)}` : ''}</div>
+                          </div>
+                        </div>
+                        <div class="sm-card-actions">
+                          ${canMount ? `<button type="button" class="btn btn-sm btn-primary" data-sm-mount="${escapeHtml(dr.device)}">${escapeHtml(t('fm_mount'))}</button>` : ''}
+                          ${canEject ? `<button type="button" class="btn btn-sm btn-glass" data-sm-eject="${escapeHtml(dr.mountpoint)}">${escapeHtml(t('fm_eject'))}</button>` : ''}
+                          ${canFormat ? `<button type="button" class="btn btn-sm btn-danger" data-sm-format="${escapeHtml(dr.device)}" data-sm-name="${escapeHtml(dr.name)}">${escapeHtml(t('storage_format_btn'))}</button>` : ''}
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')
+            : `<div class="muted">${escapeHtml(t('storage_empty'))}</div>`;
+
+          root.innerHTML = `
+            <div class="sm-tabs-bar">
+              <div class="subtabs">
+                <button type="button" class="subtab ${activeTab === 'storage' ? 'active' : ''}" data-sm-tab="storage">${escapeHtml(t('storage_tab_storage'))}</button>
+                <button type="button" class="subtab ${activeTab === 'drive' ? 'active' : ''}" data-sm-tab="drive">${escapeHtml(t('storage_tab_drive'))}</button>
+              </div>
+              <button type="button" id="btn-sm-add-storage" class="btn btn-sm btn-glass">${escapeHtml(t('storage_add_custom'))}</button>
+            </div>
+            ${formatFormHtml}
+            <div class="sm-list">${activeTab === 'storage' ? storageCardsHtml : driveCardsHtml}</div>
+          `;
+
+          root.querySelectorAll('[data-sm-tab]').forEach((tabBtn) => {
+            tabBtn.addEventListener('click', () => {
+              activeTab = tabBtn.dataset.smTab;
+              renderManager();
+            });
+          });
+
+          root.querySelector('#btn-sm-add-storage')?.addEventListener('click', async () => {
+            const p = prompt(t('storage_add_prompt'), '');
+            if (!p || !p.trim()) return;
+            try {
+              await apiFetch('/api/files/roots', { method: 'POST', body: { path: p.trim(), name: '' } });
+              toast(t('toast_saved'));
+              await refreshSystemOverview();
+              renderManager();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+
+          root.querySelectorAll('[data-sm-mount]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              try {
+                await apiFetch('/api/storage/mount', { method: 'POST', body: { device: btn.dataset.smMount } });
+                toast(t('fm_mounted_ok'));
+                await refreshSystemOverview();
+                renderManager();
+              } catch (err) {
+                toast(err.message, 'error');
+              }
+            });
+          });
+
+          root.querySelectorAll('[data-sm-eject]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              if (!confirm(t('storage_eject_confirm'))) return;
+              try {
+                await apiFetch('/api/storage/unmount', { method: 'POST', body: { mountpoint: btn.dataset.smEject } });
+                toast(t('fm_ejected_ok'));
+                await refreshSystemOverview();
+                renderManager();
+              } catch (err) {
+                toast(err.message, 'error');
+              }
+            });
+          });
+
+          root.querySelectorAll('[data-sm-format]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              formatTarget = { device: btn.dataset.smFormat, name: btn.dataset.smName };
+              renderManager();
+            });
+          });
+
+          root.querySelector('#sm-fmt-cancel')?.addEventListener('click', () => {
+            formatTarget = null;
+            renderManager();
+          });
+
+          root.querySelector('#sm-format-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!formatTarget) return;
+            const fstype = root.querySelector('#sm-fmt-fs').value;
+            const label = root.querySelector('#sm-fmt-label').value.trim();
+            try {
+              await apiFetch('/api/storage/format', {
+                method: 'POST',
+                body: { device: formatTarget.device, fstype, label, remount: true },
+              });
+              formatTarget = null;
+              toast(t('storage_formatted_ok'));
+              await refreshSystemOverview();
+              renderManager();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          });
+        } catch (err) {
+          root.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+        }
+      };
+
+      renderManager();
+    }
+  );
 }
 
 async function refreshSystemOverview() {
@@ -586,76 +783,123 @@ async function checkSystemUpdateSilent() {
     document.getElementById('dock-trigger-upd-dot')?.classList.toggle('hidden', !hasUpd);
     document.getElementById('dock-menu-upd-dot')?.classList.toggle('hidden', !hasUpd);
   } catch {
-    // ignore offline check
+    document.getElementById('dock-trigger-upd-dot')?.classList.add('hidden');
+    document.getElementById('dock-menu-upd-dot')?.classList.add('hidden');
   }
 }
 
 function openSystemUpdateModal() {
-  openModal(t('upd_modal_title'), `
-    <div id="upd-box" class="stack-form">
-      <div class="muted">${escapeHtml(t('upd_checking'))}</div>
-    </div>
-  `, (body) => {
-    const renderCheck = async () => {
-      const box = body.querySelector('#upd-box');
-      box.innerHTML = `<div class="muted">${escapeHtml(t('upd_checking'))}</div>`;
-      try {
-        const res = await apiFetch('/api/system/update/check');
-        const statusBadge = !res.online
-          ? `<span class="badge badge-warn">${escapeHtml(t('upd_offline'))} (${escapeHtml(res.error || '')})</span>`
-          : res.update_available
-            ? `<span class="badge badge-lock">${escapeHtml(t('upd_available'))}</span>`
-            : `<span class="badge badge-ok">${escapeHtml(t('upd_uptodate'))}</span>`;
+  let restartPoll = null;
+  let activeController = null;
 
-        box.innerHTML = `
-          <div>${statusBadge}</div>
-          <div class="muted">${escapeHtml(t('upd_repo'))}: <a href="${escapeHtml(res.repo_url)}" target="_blank" rel="noopener" style="color:#7dd3fc">${escapeHtml(res.repo)}</a> (${escapeHtml(res.branch)})</div>
-          <div class="glass-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px">
-            <div><span class="muted">${escapeHtml(t('upd_current'))}:</span> <b>v${escapeHtml(res.current_version)}</b> (<code>${escapeHtml(res.current_commit)}</code>)</div>
-            ${res.online ? `<div><span class="muted">${escapeHtml(t('upd_latest'))}:</span> <code>${escapeHtml(res.latest_commit)}</code> — ${escapeHtml(res.latest_message || '')}</div>` : ''}
-          </div>
-          <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
-            <button id="btn-upd-recheck" class="btn btn-glass">${escapeHtml(t('upd_check_btn'))}</button>
-            <button id="btn-upd-apply" class="btn btn-primary" ${!res.online ? 'disabled' : ''}>${escapeHtml(t('upd_apply_btn'))}</button>
-          </div>
-        `;
+  openModal(
+    t('upd_modal_title'),
+    `
+      <div id="upd-box" class="stack-form">
+        <div class="muted">${escapeHtml(t('upd_checking'))}</div>
+      </div>
+    `,
+    (body) => {
+      const renderCheck = async () => {
+        const box = body.querySelector('#upd-box');
+        if (!box) return;
+        if (activeController) activeController.abort();
+        activeController = new AbortController();
+        const timer = setTimeout(() => activeController.abort(), 9000);
 
-        box.querySelector('#btn-upd-recheck').addEventListener('click', renderCheck);
-        box.querySelector('#btn-upd-apply').addEventListener('click', async () => {
-          const applyBtn = box.querySelector('#btn-upd-apply');
-          applyBtn.disabled = true;
-          applyBtn.textContent = '...';
-          box.insertAdjacentHTML('beforeend', `<div id="upd-progress" class="muted">${escapeHtml(t('upd_applying'))}</div>`);
-          try {
-            const up = await apiFetch('/api/system/update/apply', { method: 'POST' });
-            if (up.ok && up.restarting) {
-              const prog = box.querySelector('#upd-progress');
-              if (prog) prog.textContent = t('upd_reloading');
-              const poll = setInterval(async () => {
-                try {
-                  const r = await fetch('/api/auth/status', { cache: 'no-store' });
-                  if (r.ok) {
-                    clearInterval(poll);
-                    window.location.reload();
+        box.innerHTML = `<div class="muted">${escapeHtml(t('upd_checking'))}</div>`;
+        try {
+          const res = await apiFetch('/api/system/update/check', { signal: activeController.signal });
+          clearTimeout(timer);
+          const canApplyUpdate = Boolean(res.online && res.update_available);
+          const hasDot = Boolean(res.online && res.update_available && res.current_commit !== 'unknown');
+          document.getElementById('dock-trigger-upd-dot')?.classList.toggle('hidden', !hasDot);
+          document.getElementById('dock-menu-upd-dot')?.classList.toggle('hidden', !hasDot);
+
+          const statusBadge = !res.online
+            ? `<span class="badge badge-warn">${escapeHtml(t('upd_offline'))}${res.error ? ` (${escapeHtml(res.error)})` : ''}</span>`
+            : res.update_available
+              ? `<span class="badge badge-lock">${escapeHtml(t('upd_available'))}</span>`
+              : `<span class="badge badge-ok">${escapeHtml(t('upd_uptodate'))}</span>`;
+
+          const applyBtnHtml = canApplyUpdate
+            ? `<button id="btn-upd-apply" class="btn btn-primary">${escapeHtml(t('upd_apply_btn'))}</button>`
+            : '';
+
+          box.innerHTML = `
+            <div>${statusBadge}</div>
+            <div class="muted">${escapeHtml(t('upd_repo'))}: <a href="${escapeHtml(res.repo_url)}" target="_blank" rel="noopener" style="color:#7dd3fc">${escapeHtml(res.repo)}</a> (${escapeHtml(res.branch)})</div>
+            <div class="glass-card" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+              <div><span class="muted">${escapeHtml(t('upd_current'))}:</span> <b>v${escapeHtml(res.current_version)}</b> (<code>${escapeHtml(res.current_commit)}</code>)</div>
+              ${res.online ? `<div><span class="muted">${escapeHtml(t('upd_latest'))}:</span> <code>${escapeHtml(res.latest_commit)}</code> — ${escapeHtml(res.latest_message || '')}</div>` : ''}
+            </div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+              <button id="btn-upd-recheck" class="btn btn-glass">${escapeHtml(t('upd_check_btn'))}</button>
+              ${applyBtnHtml}
+            </div>
+          `;
+
+          box.querySelector('#btn-upd-recheck')?.addEventListener('click', renderCheck);
+          box.querySelector('#btn-upd-apply')?.addEventListener('click', async () => {
+            const applyBtn = box.querySelector('#btn-upd-apply');
+            if (!applyBtn) return;
+            applyBtn.disabled = true;
+            applyBtn.textContent = '...';
+            box.insertAdjacentHTML('beforeend', `<div id="upd-progress" class="muted">${escapeHtml(t('upd_applying'))}</div>`);
+            try {
+              const up = await apiFetch('/api/system/update/apply', { method: 'POST' });
+              if (up.ok && up.restarting) {
+                const prog = box.querySelector('#upd-progress');
+                if (prog) prog.textContent = t('upd_reloading');
+                let attempts = 0;
+                restartPoll = setInterval(async () => {
+                  attempts += 1;
+                  if (attempts > 30) {
+                    clearInterval(restartPoll);
+                    restartPoll = null;
+                    if (prog) prog.textContent = t('upd_offline');
+                    return;
                   }
-                } catch {
-                  // waiting for service restart
-                }
-              }, 1500);
+                  try {
+                    const r = await fetch('/api/auth/status', { cache: 'no-store' });
+                    if (r.ok) {
+                      clearInterval(restartPoll);
+                      restartPoll = null;
+                      window.location.reload();
+                    }
+                  } catch {
+                    // waiting for service restart
+                  }
+                }, 1500);
+              }
+            } catch (err) {
+              box.querySelector('#upd-progress')?.remove();
+              applyBtn.disabled = false;
+              applyBtn.textContent = t('upd_apply_btn');
+              toast(err.message, 'error');
             }
-          } catch (err) {
-            box.querySelector('#upd-progress')?.remove();
-            applyBtn.disabled = false;
-            applyBtn.textContent = t('upd_apply_btn');
-            toast(err.message, 'error');
-          }
-        });
-      } catch (err) {
-        box.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
-      }
-    };
-    renderCheck();
-  });
+          });
+        } catch (err) {
+          clearTimeout(timer);
+          document.getElementById('dock-trigger-upd-dot')?.classList.add('hidden');
+          document.getElementById('dock-menu-upd-dot')?.classList.add('hidden');
+          const reason = err?.name === 'AbortError' ? 'Timeout' : (err?.message || 'Network error');
+          box.innerHTML = `
+            <div><span class="badge badge-warn">${escapeHtml(t('upd_offline'))} (${escapeHtml(reason)})</span></div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+              <button id="btn-upd-recheck" class="btn btn-glass">${escapeHtml(t('upd_check_btn'))}</button>
+            </div>
+          `;
+          box.querySelector('#btn-upd-recheck')?.addEventListener('click', renderCheck);
+        }
+      };
+      renderCheck();
+    },
+    () => {
+      if (activeController) activeController.abort();
+      if (restartPoll) clearInterval(restartPoll);
+    }
+  );
 }
 
 function openChangePasswordModal() {
@@ -733,6 +977,8 @@ function bindGlobalEvents() {
       if (e.target.id === overlayId) switchView('dashboard');
     });
   });
+
+  document.getElementById('btn-storage-manage')?.addEventListener('click', () => openStorageManagerModal('storage'));
 
   document.getElementById('modal-close').addEventListener('click', closeModal);
   document.getElementById('modal-backdrop').addEventListener('click', (e) => {

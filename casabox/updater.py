@@ -111,7 +111,21 @@ def check_github_update() -> dict[str, Any]:
         return {
             "ok": True,
             "online": False,
-            "error": f"GitHub API error ({exc.code})",
+            "error": f"GitHub API HTTP {exc.code}",
+            "repo": DEFAULT_REPO,
+            "branch": DEFAULT_BRANCH,
+            "repo_url": f"https://github.com/{DEFAULT_REPO}",
+            "current_version": local["version"],
+            "current_commit": local.get("commit") or "unknown",
+            "update_available": False,
+            "can_apply": os.name != "nt",
+        }
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", None) or str(exc) or "Connection failed"
+        return {
+            "ok": True,
+            "online": False,
+            "error": f"Koneksi gagal: {reason}",
             "repo": DEFAULT_REPO,
             "branch": DEFAULT_BRANCH,
             "repo_url": f"https://github.com/{DEFAULT_REPO}",
@@ -124,7 +138,7 @@ def check_github_update() -> dict[str, Any]:
         return {
             "ok": True,
             "online": False,
-            "error": str(exc),
+            "error": str(exc) or "Fetch failed",
             "repo": DEFAULT_REPO,
             "branch": DEFAULT_BRANCH,
             "repo_url": f"https://github.com/{DEFAULT_REPO}",

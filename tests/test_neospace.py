@@ -55,6 +55,15 @@ class NeoSpaceTestCase(unittest.TestCase):
         self.assertIn("swap", sys_data)
         self.assertIn("disks", sys_data["storage"])
 
+        sto_res = self.client.get("/api/storage/overview")
+        self.assertEqual(sto_res.status_code, 200)
+        sto_data = sto_res.get_json()
+        self.assertIn("disks", sto_data)
+        self.assertIn("drives", sto_data)
+
+        bad_fmt = self.client.post("/api/storage/format", json={"device": "/dev/sda1", "fstype": "btrfs"})
+        self.assertEqual(bad_fmt.status_code, 400)
+
         wx_res = self.client.get("/api/system/weather")
         self.assertEqual(wx_res.status_code, 200)
         self.assertIn("weather", wx_res.get_json())
@@ -66,6 +75,17 @@ class NeoSpaceTestCase(unittest.TestCase):
         upd_res = self.client.get("/api/system/update/check")
         self.assertEqual(upd_res.status_code, 200)
         self.assertEqual(upd_res.get_json()["repo"], "RooGhz720/neo_space")
+
+        import urllib.error
+        from unittest.mock import patch
+
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline test")):
+            off_res = self.client.get("/api/system/update/check")
+            self.assertEqual(off_res.status_code, 200)
+            off_json = off_res.get_json()
+            self.assertFalse(off_json["online"])
+            self.assertFalse(off_json["update_available"])
+            self.assertIn("Koneksi gagal", off_json["error"])
 
         self.client.post("/api/auth/logout")
         self.assertEqual(self.client.get("/api/settings").status_code, 401)

@@ -383,11 +383,13 @@ def list_storage_disks() -> list[dict[str, Any]]:
             continue
         seen_mounts.add(part.mountpoint)
 
+        is_ro = "ro" in {o.strip().lower() for o in (part.opts or "").split(",") if o.strip()}
         meta = lsblk_meta.get(part.mountpoint, {})
         if os.name == "nt":
             is_ext = "removable" in (part.opts or "").lower() or (
                 not part.mountpoint.upper().startswith("C:")
             )
+            is_os = part.mountpoint.upper().startswith("C:")
             label = f"Drive {part.mountpoint.rstrip(chr(92))}"
         else:
             is_ext = (
@@ -395,6 +397,7 @@ def list_storage_disks() -> list[dict[str, Any]]:
                 or bool(meta.get("rm"))
                 or part.mountpoint.startswith(("/mnt/", "/media/"))
             )
+            is_os = part.mountpoint == "/" or part.mountpoint.startswith(("/boot", "/usr", "/var", "/home"))
             label = meta.get("label") or meta.get("model") or (
                 "Internal Storage" if part.mountpoint == "/" else Path(part.mountpoint).name
             )
@@ -406,7 +409,8 @@ def list_storage_disks() -> list[dict[str, Any]]:
                 "mountpoint": part.mountpoint,
                 "fstype": part.fstype,
                 "kind": "external" if is_ext else "internal",
-                "healthy": True,
+                "is_os": is_os,
+                "healthy": not is_ro,
                 "total": usage.total,
                 "used": usage.used,
                 "free": usage.free,
@@ -416,6 +420,136 @@ def list_storage_disks() -> list[dict[str, Any]]:
 
     disks.sort(key=lambda d: (0 if d["kind"] == "internal" else 1, d["mountpoint"]))
     return disks
+
+
+def list_physical_drives() -> list[dict[str, Any]]:
+    """Return physical disks and partitions for the Storage Manager Drive tab."""
+    if os.name == "nt" or not shutil.which("lsblk"):
+        return [
+            {
+                "device": d["device"],
+                "name": d["name"],
+                "model": d["name"],
+                "fstype": d["fstype"],
+                "mountpoint": d["mountpoint"],
+                "size": d["total"],
+                "tran": "usb" if d["kind"] == "external" else "disk",
+                "removable": d["kind"] == "external",
+                "is_os": bool(d.get("is_os")),
+                "mounted": True,
+                "healthy": bool(d.get("healthy", True)),
+            }
+            for d in list_storage_disks()
+        ]
+
+    devices = _lsblk_raw_devices()
+    drives: list[dict[str, Any]] = []
+
+    def _node_has_os_mount(node: dict[str, Any]) -> bool:
+        mp = (node.get("mountpoint") or "").strip()
+        if mp == "/" or mp.startswith(("/boot", "/usr", "/var", "/home")):
+            return True
+        return any(_node_has_os_mount(ch) for ch in (node.get("children") or []))
+
+    def _walk(nodes: list[dict[str, Any]], parent_meta: dict[str, Any]) -> None:
+        for node in nodes:
+            tran = (node.get("tran") or parent_meta.get("tran") or "").lower()
+            rm = bool(node.get("rm") or parent_meta.get("rm"))
+            model = str(node.get("model") or parent_meta.get("model") or "").strip()
+            children = node.get("children") or []
+            cur_meta = {"tran": tran, "rm": rm, "model": model}
+
+            if children:
+                _walk(children, cur_meta)
+                continue
+
+            ntype = (node.get("type") or "").strip().lower()
+            fstype = (node.get("fstype") or "").strip().lower()
+            if ntype not in {"part", "disk"} or fstype == "swap":
+                continue
+
+            dev_path = (node.get("path") or "").strip()
+            if not dev_path and node.get("name"):
+                dev_path = f"/dev/{node['name']}"
+            if not dev_path or "/dev/loop" in dev_path or "/dev/zram" in dev_path:
+                continue
+
+            mp = (node.get("mountpoint") or "").strip()
+            label = str(node.get("label") or "").strip()
+            try:
+                size_bytes = int(node.get("size") or 0)
+            except (TypeError, ValueError):
+                size_bytes = 0
+
+            is_os = mp == "/" or mp.startswith(("/boot", "/usr", "/var", "/home"))
+            drives.append(
+                {
+                    "device": dev_path,
+                    "name": label or model or Path(dev_path).name,
+                    "model": model,
+                    "fstype": fstype,
+                    "mountpoint": mp,
+                    "size": size_bytes,
+                    "tran": tran or ("usb" if rm else "disk"),
+                    "removable": rm or tran == "usb",
+                    "is_os": is_os,
+                    "mounted": bool(mp),
+                    "healthy": True,
+                }
+            )
+
+    _walk(devices, {})
+    return drives
+
+
+def format_partition(device_path: str, fstype: str, label: str = "", remount: bool = True) -> dict[str, Any]:
+    """Safely format a non-OS partition as ext4, exfat, vfat (FAT32), or ntfs on Linux."""
+    clean_fs = (fstype or "").strip().lower()
+    if clean_fs not in {"ext4", "exfat", "vfat", "ntfs"}:
+        raise ValueError("Format filesystem harus salah satu dari: ext4, exfat, vfat, ntfs.")
+    if os.name == "nt":
+        raise RuntimeError("Format partisi hanya tersedia di Linux/STB.")
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        raise PermissionError("Layanan NeoSpace harus berjalan sebagai root untuk memformat partisi.")
+
+    target_dev = (device_path or "").strip()
+    drives = {d["device"]: d for d in list_physical_drives()}
+    if target_dev not in drives:
+        raise ValueError(f"Perangkat/partisi tidak ditemukan: {target_dev}")
+
+    info = drives[target_dev]
+    if info.get("is_os"):
+        raise PermissionError("Tidak diizinkan memformat partisi sistem operasi (OS).")
+
+    if info.get("mounted") and info.get("mountpoint"):
+        unmount_partition(info["mountpoint"])
+
+    safe_label = _sanitize_mount_name(label, "")[:15] if label else ""
+    if clean_fs == "ext4":
+        cmd = ["mkfs.ext4", "-F", *(["-L", safe_label] if safe_label else []), target_dev]
+    elif clean_fs == "exfat":
+        cmd = ["mkfs.exfat", *(["-n", safe_label] if safe_label else []), target_dev]
+    elif clean_fs == "vfat":
+        cmd = ["mkfs.vfat", "-F", "32", *(["-n", safe_label.upper()[:11]] if safe_label else []), target_dev]
+    else:
+        cmd = ["mkfs.ntfs", "-f", *(["-L", safe_label] if safe_label else []), target_dev]
+
+    if not shutil.which(cmd[0]):
+        raise RuntimeError(f"Utilitas '{cmd[0]}' belum terpasang di sistem.")
+
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout or "").strip() or f"Gagal memformat {target_dev}.")
+
+    _invalidate_lsblk_cache()
+    result: dict[str, Any] = {"device": target_dev, "fstype": clean_fs, "formatted": True}
+    if remount:
+        try:
+            mounted = mount_partition(target_dev)
+            result["mountpoint"] = mounted["mountpoint"]
+        except Exception:
+            pass
+    return result
 
 
 def get_weather_info(city: str = "Jakarta", lat: float = -6.2088, lon: float = 106.8456) -> dict[str, Any]:
