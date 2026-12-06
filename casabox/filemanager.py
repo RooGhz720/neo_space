@@ -128,6 +128,7 @@ def get_allowed_roots() -> list[dict[str, Any]]:
                             "name": disk["name"],
                             "path": key,
                             "kind": "external",
+                            "fstype": disk.get("fstype", ""),
                             "total": disk["total"],
                             "used": disk["used"],
                             "free": disk["free"],

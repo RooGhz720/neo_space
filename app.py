@@ -221,6 +221,7 @@ def create_app() -> Flask:
             "wallpaper",
             "wallpaper_blur",
             "wallpaper_dim",
+            "card_blur",
             "clock_24h",
             "clock_seconds",
             "show_clock_widget",
@@ -338,8 +339,29 @@ def create_app() -> Flask:
                 "starred": cfg.get("starred_paths", []),
                 "clouds": cloud.list_cloud_remotes(),
                 "disks": system.list_storage_disks(),
+                "unmounted_disks": system.list_unmounted_partitions(),
             }
         )
+
+    @app.post("/api/storage/mount")
+    @auth.require_auth
+    def api_storage_mount():
+        data = request.get_json(silent=True) or {}
+        try:
+            res = system.mount_partition(data.get("device", ""))
+            return jsonify({"ok": True, **res})
+        except (ValueError, PermissionError, RuntimeError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    @app.post("/api/storage/unmount")
+    @auth.require_auth
+    def api_storage_unmount():
+        data = request.get_json(silent=True) or {}
+        try:
+            res = system.unmount_partition(data.get("mountpoint", ""))
+            return jsonify({"ok": True, **res})
+        except (ValueError, PermissionError, RuntimeError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
 
     @app.post("/api/files/roots")
     @auth.require_auth

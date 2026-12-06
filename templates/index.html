@@ -256,8 +256,7 @@
           <!-- Top Bar with CasaOS-style Breadcrumb Path & Windows Close (X) -->
           <div class="zfiles-topbar">
             <div class="zfiles-topbar-left">
-              <button id="btn-fm-back" class="zfiles-icon-btn" title="Back">‹</button>
-              <button id="btn-fm-up" class="zfiles-icon-btn" title="Up">↑</button>
+              <button id="btn-fm-home" class="zfiles-home-btn" data-i18n="fm_home">Beranda</button>
               <div id="fm-breadcrumbs" class="zfiles-breadcrumbs"></div>
             </div>
 
@@ -399,7 +398,7 @@
             <div class="wallpaper-grid" id="settings-wallpaper-grid"></div>
             <div class="upload-wall-row">
               <label class="btn btn-glass">
-                <span data-i18n="settings_upload_wall">Upload Wallpaper Sendiri</span>
+                <span data-i18n="settings_upload_wall">Unggah Wallpaper</span>
                 <input id="settings-wallpaper-upload" type="file" accept="image/*" hidden />
               </label>
             </div>
@@ -407,6 +406,10 @@
             <div class="form-group">
               <label><span data-i18n="settings_blur">Blur Wallpaper</span>: <span id="val-blur">0</span>px</label>
               <input id="set-wallpaper-blur" type="range" min="0" max="28" value="0" />
+            </div>
+            <div class="form-group">
+              <label><span data-i18n="settings_card_blur">Blur Kotak &amp; Menu Kaca</span>: <span id="val-card-blur">24</span>px</label>
+              <input id="set-card-blur" type="range" min="0" max="40" value="24" />
             </div>
             <div class="form-group">
               <label><span data-i18n="settings_dim">Gelap Overlay</span>: <span id="val-dim">12</span>%</label>

@@ -99,11 +99,12 @@ class NeoSpaceTestCase(unittest.TestCase):
 
         upd = self.client.put(
             "/api/settings",
-            json={"weather_city": "Bandung", "language": "en", "wallpaper_blur": 4, "wallpaper_dim": 20},
+            json={"weather_city": "Bandung", "language": "en", "wallpaper_blur": 4, "card_blur": 16, "wallpaper_dim": 20},
         )
         self.assertEqual(upd.status_code, 200)
         self.assertEqual(upd.get_json()["ui"]["language"], "en")
         self.assertEqual(upd.get_json()["ui"]["weather_city"], "Bandung")
+        self.assertEqual(upd.get_json()["ui"]["card_blur"], 16)
 
         fake_svg = (io.BytesIO(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>"), "custom.svg")
         up_res = self.client.post("/api/wallpapers/upload", data={"file": fake_svg}, content_type="multipart/form-data")
@@ -114,6 +115,17 @@ class NeoSpaceTestCase(unittest.TestCase):
     def test_03_file_manager_operations_and_security(self) -> None:
         self._ensure_authenticated()
         root_path = str(config.DEFAULT_STORAGE_DIR)
+
+        roots_res = self.client.get("/api/files/roots")
+        self.assertEqual(roots_res.status_code, 200)
+        roots_json = roots_res.get_json()
+        self.assertIn("unmounted_disks", roots_json)
+        self.assertIn("user_folders", roots_json)
+
+        from casabox import system as sys_mod
+
+        for fs in ("exfat", "vfat", "msdos", "ntfs", "ext4"):
+            self.assertIn(fs, sys_mod.SUPPORTED_USB_FS)
 
         trav = self.client.get("/api/files/list", query_string={"path": str(Path(root_path).parent.parent)})
         self.assertEqual(trav.status_code, 400)

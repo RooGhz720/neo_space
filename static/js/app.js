@@ -185,8 +185,10 @@ function applyUiSettings() {
 
   const blur = Number(ui.wallpaper_blur ?? 0);
   const dim = Number(ui.wallpaper_dim ?? 12) / 100;
+  const cardBlur = Number(ui.card_blur ?? 24);
   document.documentElement.style.setProperty('--wallpaper-blur', `${blur}px`);
   document.documentElement.style.setProperty('--wallpaper-dim', `${dim}`);
+  document.documentElement.style.setProperty('--card-blur', `${cardBlur}px`);
 
   document.getElementById('widget-clock').classList.toggle('hidden', ui.show_clock_widget === false);
   document.getElementById('widget-system').classList.toggle('hidden', ui.show_system_widget === false);
@@ -199,6 +201,8 @@ function renderSettingsPanel() {
   document.getElementById('set-weather-city').value = ui.weather_city || 'Jakarta';
   document.getElementById('set-wallpaper-blur').value = ui.wallpaper_blur ?? 0;
   document.getElementById('val-blur').textContent = ui.wallpaper_blur ?? 0;
+  document.getElementById('set-card-blur').value = ui.card_blur ?? 24;
+  document.getElementById('val-card-blur').textContent = ui.card_blur ?? 24;
   document.getElementById('set-wallpaper-dim').value = ui.wallpaper_dim ?? 12;
   document.getElementById('val-dim').textContent = ui.wallpaper_dim ?? 12;
   document.getElementById('set-show-weather').checked = ui.show_weather !== false;
@@ -308,9 +312,11 @@ function setRingPercent(ringId, pct) {
   el.style.strokeDashoffset = `${offset}`;
 }
 
-function renderSidebarStorage(disks) {
+function renderSidebarStorage(disks, unmounted = []) {
   const container = document.getElementById('home-storage-list');
-  if (!disks || !disks.length) {
+  const hasMounted = Boolean(disks && disks.length);
+  const hasUnmounted = Boolean(unmounted && unmounted.length);
+  if (!hasMounted && !hasUnmounted) {
     if (state.lastStorageSig !== 'empty') {
       state.lastStorageSig = 'empty';
       container.innerHTML = `<div class="muted">${escapeHtml(t('storage_empty'))}</div>`;
@@ -318,17 +324,23 @@ function renderSidebarStorage(disks) {
     return;
   }
 
-  const sig = getLang() + '|' + disks.map((d) => `${d.mountpoint}:${d.used}:${d.total}:${d.kind}`).join(',');
+  const sig =
+    getLang() +
+    '|' +
+    (disks || []).map((d) => `${d.mountpoint}:${d.used}:${d.total}:${d.kind}`).join(',') +
+    '|u:' +
+    (unmounted || []).map((u) => `${u.device}:${u.fstype}:${u.size}`).join(',');
   if (state.lastStorageSig === sig) {
     return; // Skip DOM rewrite so scroll position stays butter smooth!
   }
   state.lastStorageSig = sig;
 
-  container.innerHTML = disks
+  const mountedHtml = (disks || [])
     .map((d) => {
       const isExt = d.kind === 'external';
       const ico = isExt ? SVG_DRIVE_USB : SVG_DRIVE_INT;
       const kindLabel = isExt ? t('storage_external') : t('storage_internal');
+      const fsTag = d.fstype ? ` · ${escapeHtml(String(d.fstype).toUpperCase())}` : '';
       return `
         <div class="storage-mini-card" data-open-storage="${escapeHtml(d.mountpoint)}" title="${escapeHtml(d.mountpoint)}">
           <div class="storage-mini-top">
@@ -336,7 +348,7 @@ function renderSidebarStorage(disks) {
             <div style="min-width:0;flex:1">
               <div class="storage-mini-title">
                 ${escapeHtml(d.name)}
-                <span class="storage-badge-health">${escapeHtml(kindLabel)} · ${escapeHtml(t('storage_healthy'))}</span>
+                <span class="storage-badge-health">${escapeHtml(kindLabel)}${fsTag} · ${escapeHtml(t('storage_healthy'))}</span>
               </div>
               <div class="storage-mini-cap">${escapeHtml(t('storage_used'))}: ${formatBytes(d.used)} · ${escapeHtml(t('storage_total'))}: ${formatBytes(d.total)}</div>
             </div>
@@ -347,8 +359,42 @@ function renderSidebarStorage(disks) {
     })
     .join('');
 
+  const unmountedHtml = (unmounted || [])
+    .map((u) => {
+      const fsTag = String(u.fstype || '').toUpperCase();
+      return `
+        <div class="storage-mini-card" data-mount-device="${escapeHtml(u.device)}" title="${escapeHtml(u.device)}">
+          <div class="storage-mini-top">
+            <div class="storage-mini-ico">${SVG_DRIVE_USB}</div>
+            <div style="min-width:0;flex:1">
+              <div class="storage-mini-title">
+                ${escapeHtml(u.name)}
+                <span class="storage-badge-health">${escapeHtml(fsTag)} · ${escapeHtml(t('fm_mount'))}</span>
+              </div>
+              <div class="storage-mini-cap">${escapeHtml(u.device)} · ${formatBytes(u.size)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  container.innerHTML = mountedHtml + unmountedHtml;
+
   container.querySelectorAll('[data-open-storage]').forEach((card) => {
     card.addEventListener('click', () => switchView('files', { path: card.dataset.openStorage }));
+  });
+  container.querySelectorAll('[data-mount-device]').forEach((card) => {
+    card.addEventListener('click', async () => {
+      try {
+        const res = await apiFetch('/api/storage/mount', { method: 'POST', body: { device: card.dataset.mountDevice } });
+        toast(t('fm_mounted_ok'));
+        await refreshSystemOverview();
+        switchView('files', { path: res.mountpoint });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
   });
 }
 
@@ -385,7 +431,7 @@ async function refreshSystemOverview() {
     document.getElementById('stat-net-down').textContent = `${formatBytes(sys.network.down_bps)}/s`;
     document.getElementById('stat-net-up').textContent = `${formatBytes(sys.network.up_bps)}/s`;
 
-    renderSidebarStorage(sys.storage?.disks || []);
+    renderSidebarStorage(sys.storage?.disks || [], sys.storage?.unmounted_disks || []);
   } catch {
     // ignore transient poll errors
   }
@@ -748,10 +794,16 @@ function bindGlobalEvents() {
 
   // System Setting controls
   const blurSlider = document.getElementById('set-wallpaper-blur');
+  const cardBlurSlider = document.getElementById('set-card-blur');
   const dimSlider = document.getElementById('set-wallpaper-dim');
   blurSlider.addEventListener('input', () => {
     document.getElementById('val-blur').textContent = blurSlider.value;
     state.ui.wallpaper_blur = Number(blurSlider.value);
+    applyUiSettings();
+  });
+  cardBlurSlider.addEventListener('input', () => {
+    document.getElementById('val-card-blur').textContent = cardBlurSlider.value;
+    state.ui.card_blur = Number(cardBlurSlider.value);
     applyUiSettings();
   });
   dimSlider.addEventListener('input', () => {
@@ -801,6 +853,7 @@ function bindGlobalEvents() {
       weather_city: document.getElementById('set-weather-city').value.trim() || 'Jakarta',
       show_weather: document.getElementById('set-show-weather').checked,
       wallpaper_blur: Number(blurSlider.value),
+      card_blur: Number(cardBlurSlider.value),
       wallpaper_dim: Number(dimSlider.value),
       show_clock_widget: document.getElementById('set-show-clock').checked,
       clock_24h: document.getElementById('set-clock-24h').checked,

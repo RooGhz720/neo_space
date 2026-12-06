@@ -133,17 +133,19 @@ case "${PKG_MGR}" in
     apt-get install -y --no-install-recommends \
       python3 python3-venv python3-pip \
       python3-flask python3-psutil python3-yaml python3-jwt python3-bcrypt python3-pil \
-      samba samba-common-bin avahi-daemon curl tar ca-certificates util-linux
+      samba samba-common-bin avahi-daemon curl tar ca-certificates util-linux \
+      exfatprogs ntfs-3g dosfstools e2fsprogs
     apt-get install -y --no-install-recommends python3-waitress wsdd || true
     ;;
   dnf|yum)
-    "${PKG_MGR}" install -y python3 python3-pip samba samba-common-tools avahi curl tar util-linux
+    "${PKG_MGR}" install -y python3 python3-pip samba samba-common-tools avahi curl tar util-linux e2fsprogs dosfstools || true
+    "${PKG_MGR}" install -y exfatprogs ntfs-3g || true
     ;;
   pacman)
-    pacman -Sy --noconfirm python python-pip samba avahi curl tar util-linux
+    pacman -Sy --noconfirm python python-pip samba avahi curl tar util-linux exfatprogs ntfs-3g dosfstools e2fsprogs
     ;;
   apk)
-    apk add --no-cache python3 py3-pip samba avahi curl tar util-linux
+    apk add --no-cache python3 py3-pip samba avahi curl tar util-linux exfatprogs ntfs-3g dosfstools e2fsprogs
     ;;
   *)
     echo "[!] Package manager tidak dikenali. Pastikan python3, pip, curl, tar, samba, avahi, dan docker tersedia."
@@ -191,7 +193,7 @@ fi
 echo "[3/6] Menyalin NeoSpace ke ${APP_DIR}..."
 mkdir -p "${APP_DIR}" "${APP_DIR}/data"
 if [[ "${PKG_MGR}" == "apt" ]]; then
-  printf "%s\n" python3-flask python3-psutil python3-yaml python3-jwt python3-bcrypt python3-pil python3-waitress samba samba-common-bin avahi-daemon wsdd > "${APP_DIR}/.installed_pkgs"
+  printf "%s\n" python3-flask python3-psutil python3-yaml python3-jwt python3-bcrypt python3-pil python3-waitress samba samba-common-bin avahi-daemon wsdd exfatprogs ntfs-3g dosfstools > "${APP_DIR}/.installed_pkgs"
 fi
 if [[ "${SRC_DIR}" != "${APP_DIR}" ]]; then
   tar -C "${SRC_DIR}" --exclude='./data' --exclude='./.env' --exclude='./venv' --exclude='./__pycache__' --exclude='./.git' -cf - . | tar -C "${APP_DIR}" -xf -

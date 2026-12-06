@@ -131,22 +131,46 @@ def _compute_network_rates() -> dict[str, Any]:
     }
 
 
-def _lsblk_mount_metadata() -> dict[str, dict[str, Any]]:
-    """Map mountpoint -> {label, model, tran, rm} via lsblk on Linux."""
+SUPPORTED_USB_FS = {
+    "exfat",
+    "vfat",
+    "msdos",
+    "fat",
+    "fat16",
+    "fat32",
+    "ntfs",
+    "ntfs3",
+    "fuseblk",
+    "ext4",
+    "ext3",
+    "ext2",
+}
+
+
+def _lsblk_raw_devices() -> list[dict[str, Any]]:
+    """Query block devices via lsblk -J on Linux."""
     if os.name == "nt" or not shutil.which("lsblk"):
-        return {}
+        return []
     try:
         res = subprocess.run(
-            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,LABEL,MODEL,TRAN,RM"],
+            ["lsblk", "-J", "-b", "-o", "NAME,KNAME,PATH,SIZE,TYPE,MOUNTPOINT,FSTYPE,LABEL,MODEL,TRAN,RM,UUID"],
             capture_output=True,
             text=True,
             timeout=4,
             check=False,
         )
         if res.returncode != 0 or not res.stdout.strip():
-            return {}
+            return []
         data = json.loads(res.stdout)
+        return data.get("blockdevices", []) or []
     except Exception:
+        return []
+
+
+def _lsblk_mount_metadata() -> dict[str, dict[str, Any]]:
+    """Map mountpoint -> {label, model, tran, rm} via lsblk on Linux."""
+    devices = _lsblk_raw_devices()
+    if not devices:
         return {}
 
     mount_map: dict[str, dict[str, Any]] = {}
@@ -166,8 +190,159 @@ def _lsblk_mount_metadata() -> dict[str, dict[str, Any]]:
             if node.get("children"):
                 _walk(node["children"], cur_meta)
 
-    _walk(data.get("blockdevices", []), {})
+    _walk(devices, {})
     return mount_map
+
+
+def list_unmounted_partitions() -> list[dict[str, Any]]:
+    """List unmounted external/HDD/USB partitions with exfat, fat16/32, ntfs, or ext4 filesystems."""
+    devices = _lsblk_raw_devices()
+    if not devices:
+        return []
+
+    results: list[dict[str, Any]] = []
+
+    def _walk(nodes: list[dict[str, Any]], parent_meta: dict[str, Any]) -> None:
+        for node in nodes:
+            tran = (node.get("tran") or parent_meta.get("tran") or "").lower()
+            rm = bool(node.get("rm") or parent_meta.get("rm"))
+            model = str(node.get("model") or parent_meta.get("model") or "").strip()
+            children = node.get("children") or []
+            cur_meta = {"tran": tran, "rm": rm, "model": model}
+
+            if children:
+                _walk(children, cur_meta)
+                continue
+
+            mp = (node.get("mountpoint") or "").strip()
+            fstype = (node.get("fstype") or "").strip().lower()
+            ntype = (node.get("type") or "").strip().lower()
+            if mp or ntype not in {"part", "disk"} or fstype not in SUPPORTED_USB_FS:
+                continue
+
+            # Include removable / USB devices and non-mounted external data partitions (exfat/vfat/msdos/ntfs/ext4)
+            if not (tran == "usb" or rm or fstype in {"exfat", "vfat", "msdos", "fat16", "fat32", "ntfs", "ntfs3"} or tran in {"sata", "ata", "nvme", "mmc"}):
+                continue
+
+            dev_path = (node.get("path") or "").strip()
+            if not dev_path and node.get("name"):
+                dev_path = f"/dev/{node['name']}"
+            if not dev_path:
+                continue
+
+            label = str(node.get("label") or "").strip()
+            try:
+                size_bytes = int(node.get("size") or 0)
+            except (TypeError, ValueError):
+                size_bytes = 0
+
+            display_name = label or model or Path(dev_path).name
+            results.append(
+                {
+                    "device": dev_path,
+                    "name": display_name,
+                    "label": label,
+                    "model": model,
+                    "fstype": fstype,
+                    "size": size_bytes,
+                    "tran": tran or ("usb" if rm else "disk"),
+                    "kind": "external",
+                    "mounted": False,
+                }
+            )
+
+    _walk(devices, {})
+    return results
+
+
+def _sanitize_mount_name(raw_name: str, fallback: str) -> str:
+    cleaned = "".join(ch if (ch.isalnum() or ch in {"-", "_"}) else "_" for ch in (raw_name or "").strip())
+    cleaned = cleaned.strip("_")
+    return cleaned or fallback
+
+
+def mount_partition(device_path: str) -> dict[str, Any]:
+    """Mount an unmounted exfat, fat16/32 (vfat/msdos), ntfs, or ext4 partition under /media."""
+    if os.name == "nt":
+        raise RuntimeError("Mount/eject partisi HDD/USB hanya tersedia di Linux/STB.")
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        raise PermissionError("Layanan NeoSpace harus berjalan sebagai root untuk mount partisi.")
+
+    target_dev = (device_path or "").strip()
+    candidates = {item["device"]: item for item in list_unmounted_partitions()}
+    if target_dev not in candidates:
+        raise ValueError(f"Partisi tidak ditemukan atau sudah terpasang: {target_dev}")
+
+    part = candidates[target_dev]
+    fs = part["fstype"].lower()
+    folder_base = _sanitize_mount_name(part.get("label") or Path(target_dev).name, Path(target_dev).name)
+    mount_root = Path("/media")
+    mount_root.mkdir(parents=True, exist_ok=True)
+    mountpoint = mount_root / folder_base
+    suffix = 1
+    while mountpoint.exists() and any(mountpoint.iterdir()):
+        mountpoint = mount_root / f"{folder_base}_{suffix}"
+        suffix += 1
+    mountpoint.mkdir(parents=True, exist_ok=True)
+
+    attempts: list[list[str]] = []
+    if fs in {"vfat", "msdos", "fat", "fat16", "fat32"}:
+        actual_fs = "msdos" if fs == "fat16" or fs == "msdos" else "vfat"
+        attempts.append(["mount", "-t", actual_fs, "-o", "rw,uid=0,gid=0,umask=000,iocharset=utf8", target_dev, str(mountpoint)])
+        attempts.append(["mount", "-t", actual_fs, "-o", "rw,uid=0,gid=0,umask=000", target_dev, str(mountpoint)])
+    elif fs == "exfat":
+        attempts.append(["mount", "-t", "exfat", "-o", "rw,uid=0,gid=0,umask=000", target_dev, str(mountpoint)])
+        if shutil.which("mount.exfat-fuse"):
+            attempts.append(["mount.exfat-fuse", "-o", "rw,uid=0,gid=0,umask=000", target_dev, str(mountpoint)])
+        attempts.append(["mount", target_dev, str(mountpoint)])
+    elif fs in {"ntfs", "ntfs3", "fuseblk"}:
+        attempts.append(["mount", "-t", "ntfs3", "-o", "rw,uid=0,gid=0,umask=000", target_dev, str(mountpoint)])
+        if shutil.which("ntfs-3g"):
+            attempts.append(["ntfs-3g", "-o", "rw,uid=0,gid=0,umask=000", target_dev, str(mountpoint)])
+        attempts.append(["mount", "-t", "ntfs", "-o", "rw,uid=0,gid=0,umask=000", target_dev, str(mountpoint)])
+    else:
+        # ext4 / ext3 / ext2
+        attempts.append(["mount", "-t", fs, "-o", "rw", target_dev, str(mountpoint)])
+        attempts.append(["mount", target_dev, str(mountpoint)])
+
+    last_err = ""
+    for cmd in attempts:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if res.returncode == 0:
+            return {"device": target_dev, "mountpoint": str(mountpoint), "fstype": fs, "name": part["name"]}
+        last_err = (res.stderr or res.stdout or "").strip()
+
+    try:
+        if mountpoint.exists() and not any(mountpoint.iterdir()):
+            mountpoint.rmdir()
+    except OSError:
+        pass
+    raise RuntimeError(last_err or f"Gagal mount {target_dev} ({fs}).")
+
+
+def unmount_partition(mountpoint: str) -> dict[str, Any]:
+    """Safely unmount an external drive mounted under /media or /mnt."""
+    if os.name == "nt":
+        raise RuntimeError("Unmount partisi hanya tersedia di Linux/STB.")
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        raise PermissionError("Layanan NeoSpace harus berjalan sebagai root untuk unmount partisi.")
+
+    mp_str = str(Path(mountpoint).resolve())
+    if not (mp_str.startswith("/media/") or mp_str.startswith("/mnt/")):
+        raise PermissionError("Hanya perangkat eksternal di /media atau /mnt yang boleh dilepas.")
+
+    subprocess.run(["sync"], capture_output=True, check=False)
+    res = subprocess.run(["umount", mp_str], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout or "").strip() or f"Gagal melepas {mp_str} (sedang dipakai).")
+
+    try:
+        p = Path(mp_str)
+        if p.exists() and p.is_dir() and not any(p.iterdir()):
+            p.rmdir()
+    except OSError:
+        pass
+    return {"mountpoint": mp_str, "unmounted": True}
 
 
 def list_storage_disks() -> list[dict[str, Any]]:
@@ -327,6 +502,7 @@ def get_system_overview() -> dict[str, Any]:
             "used": used_storage,
             "percent": round((used_storage / total_storage * 100), 1) if total_storage else 0.0,
             "disks": disks,
+            "unmounted_disks": list_unmounted_partitions(),
         },
         "network": _compute_network_rates(),
     }

@@ -80,6 +80,7 @@ def default_config() -> dict[str, Any]:
             "wallpaper": "/static/wallpapers/aurora-glass.svg",
             "wallpaper_blur": 0,
             "wallpaper_dim": 12,
+            "card_blur": 24,
             "clock_24h": True,
             "clock_seconds": False,
             "show_clock_widget": True,

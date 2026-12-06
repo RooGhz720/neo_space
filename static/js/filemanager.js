@@ -5,6 +5,7 @@ import { loadSmbView, openShareModal, setOnSmbChanged } from './smb.js';
 const fmState = {
   userFolders: [],
   roots: [],
+  unmounted: [],
   allRoots: [],
   starred: [],
   clouds: [],
@@ -13,7 +14,6 @@ const fmState = {
   currentCloudId: '',
   currentCloudPath: '',
   cloudItems: [],
-  history: [],
   breadcrumbs: [],
   items: [],
   usage: { total: 0, used: 0, free: 0 },
@@ -44,6 +44,7 @@ export async function loadFileManager(targetPath = null, subMode = 'files') {
     ]);
     fmState.userFolders = rootsRes.user_folders || [];
     fmState.roots = rootsRes.roots || [];
+    fmState.unmounted = rootsRes.unmounted_disks || [];
     fmState.allRoots = rootsRes.all_roots || [];
     fmState.starred = rootsRes.starred || [];
     fmState.clouds = rootsRes.clouds || [];
@@ -74,6 +75,7 @@ async function refreshSidebarData() {
     ]);
     fmState.userFolders = rootsRes.user_folders || [];
     fmState.roots = rootsRes.roots || [];
+    fmState.unmounted = rootsRes.unmounted_disks || [];
     fmState.allRoots = rootsRes.all_roots || [];
     fmState.starred = rootsRes.starred || [];
     fmState.clouds = rootsRes.clouds || [];
@@ -164,11 +166,8 @@ function renderCloudItems() {
   });
 }
 
-async function navigateTo(path, pushHistory = true) {
+async function navigateTo(path) {
   try {
-    if (pushHistory && fmState.currentPath && fmState.currentPath !== path && fmState.mode === 'files') {
-      fmState.history.push(fmState.currentPath);
-    }
     fmState.mode = 'files';
     fmState.openMenuPath = null;
     document.getElementById('fm-smb-panel').classList.add('hidden');
@@ -258,12 +257,12 @@ function renderSidebar() {
     });
   }
 
-  // Detachable / USB storage devices ONLY
+  // Detachable / USB storage devices ONLY (mounted + unmounted exFAT/FAT16/32/NTFS/ext4)
   const rootsEl = document.getElementById('fm-roots-list');
-  if (!fmState.roots.length) {
+  if (!fmState.roots.length && !fmState.unmounted.length) {
     rootsEl.innerHTML = `<div class="zfiles-muted-empty">${escapeHtml(t('fm_no_external'))}</div>`;
   } else {
-    rootsEl.innerHTML = fmState.roots
+    const mountedHtml = fmState.roots
       .map((r) => {
         const active =
           fmState.mode === 'files' &&
@@ -271,16 +270,65 @@ function renderSidebar() {
             ? 'active'
             : '';
         const capSub = r.total ? ` (${formatBytes(r.free)})` : '';
+        const canEject = r.path.startsWith('/media/') || r.path.startsWith('/mnt/');
         return `
-          <button class="zfiles-nav-item ${active}" data-root-path="${escapeHtml(r.path)}" title="${escapeHtml(r.path)}">
-            <span class="zfiles-nav-ico">🔌</span>
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.name)}${capSub}</span>
-          </button>`;
+          <div class="zfiles-storage-row">
+            <button class="zfiles-nav-item ${active}" data-root-path="${escapeHtml(r.path)}" title="${escapeHtml(r.path)}${r.fstype ? ' · ' + escapeHtml(String(r.fstype).toUpperCase()) : ''}">
+              <span class="zfiles-nav-ico">🔌</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.name)}${capSub}</span>
+            </button>
+            ${canEject ? `<button class="zfiles-mini-action" data-eject-path="${escapeHtml(r.path)}" title="${escapeHtml(t('fm_eject'))}">⏏</button>` : ''}
+          </div>`;
       })
       .join('');
 
+    const unmountedHtml = fmState.unmounted
+      .map((u) => {
+        const fsTag = String(u.fstype || '').toUpperCase();
+        return `
+          <div class="zfiles-storage-row">
+            <button class="zfiles-nav-item" data-mount-dev="${escapeHtml(u.device)}" title="${escapeHtml(u.device)} · ${escapeHtml(fsTag)} (${formatBytes(u.size)})">
+              <span class="zfiles-nav-ico">💾</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(u.name)} (${escapeHtml(fsTag)})</span>
+            </button>
+            <button class="zfiles-mount-pill" data-mount-dev="${escapeHtml(u.device)}">${escapeHtml(t('fm_mount'))}</button>
+          </div>`;
+      })
+      .join('');
+
+    rootsEl.innerHTML = mountedHtml + unmountedHtml;
+
     rootsEl.querySelectorAll('[data-root-path]').forEach((btn) => {
       btn.addEventListener('click', () => navigateTo(btn.dataset.rootPath));
+    });
+    rootsEl.querySelectorAll('[data-mount-dev]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await apiFetch('/api/storage/mount', { method: 'POST', body: { device: btn.dataset.mountDev } });
+          toast(t('fm_mounted_ok'));
+          await refreshSidebarData();
+          await navigateTo(res.mountpoint);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+    rootsEl.querySelectorAll('[data-eject-path]').forEach((btn) => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const mp = btn.dataset.ejectPath;
+        try {
+          await apiFetch('/api/storage/unmount', { method: 'POST', body: { mountpoint: mp } });
+          toast(t('fm_ejected_ok'));
+          const fallback = fmState.userFolders[0]?.path || fmState.roots.find((r) => r.path !== mp)?.path || '';
+          await refreshSidebarData();
+          if (fmState.currentPath.startsWith(mp) && fallback) {
+            await navigateTo(fallback);
+          }
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
     });
   }
 
@@ -905,19 +953,9 @@ export function initFileManagerEvents() {
   document.getElementById('btn-fm-shared-smb').addEventListener('click', showSmbMode);
   document.getElementById('btn-fm-add-cloud').addEventListener('click', openAddCloudModal);
 
-  document.getElementById('btn-fm-back').addEventListener('click', () => {
-    if (fmState.mode === 'smb' || fmState.mode === 'cloud') {
-      navigateTo(fmState.currentPath || fmState.roots[0]?.path, false);
-      return;
-    }
-    const prev = fmState.history.pop();
-    if (prev) navigateTo(prev, false);
-  });
-
-  document.getElementById('btn-fm-up').addEventListener('click', () => {
-    if (fmState.breadcrumbs.length > 1) {
-      navigateTo(fmState.breadcrumbs[fmState.breadcrumbs.length - 2].path);
-    }
+  document.getElementById('btn-fm-home').addEventListener('click', () => {
+    const homePath = fmState.userFolders[0]?.path || fmState.roots[0]?.path || '';
+    if (homePath) navigateTo(homePath);
   });
 
   document.getElementById('btn-fm-star-current').addEventListener('click', async () => {
