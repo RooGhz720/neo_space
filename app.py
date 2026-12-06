@@ -851,6 +851,6 @@ if __name__ == "__main__":
     try:
         from waitress import serve
 
-        serve(app, host=host, port=port, threads=8)
+        serve(app, host=host, port=port, threads=16)
     except ImportError:
         app.run(host=host, port=port, threaded=True)

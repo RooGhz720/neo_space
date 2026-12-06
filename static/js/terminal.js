@@ -1,4 +1,4 @@
-import { apiFetch, closeModal, escapeHtml, openModal, toast } from './api.js';
+import { apiFetch, closeModal, escapeHtml, openModal } from './api.js';
 import { t } from './i18n.js';
 
 const TERM_ROWS = 25;
@@ -8,7 +8,8 @@ class SimpleVtScreen {
   constructor(rows = TERM_ROWS, cols = TERM_COLS) {
     this.rows = rows;
     this.cols = cols;
-    this.scrollback = [];
+    this.pendingScrollHtml = [];
+    this.scrollCount = 0;
     this.grid = this._blankGrid();
     this.curRow = 0;
     this.curCol = 0;
@@ -16,6 +17,7 @@ class SimpleVtScreen {
     this.bold = false;
     this.state = 'text';
     this.csiBuf = '';
+    this.resetPending = false;
   }
 
   _blankGrid() {
@@ -23,7 +25,9 @@ class SimpleVtScreen {
   }
 
   clear() {
-    this.scrollback = [];
+    this.pendingScrollHtml = [];
+    this.scrollCount = 0;
+    this.resetPending = true;
     this.grid = this._blankGrid();
     this.curRow = 0;
     this.curCol = 0;
@@ -34,8 +38,8 @@ class SimpleVtScreen {
       this.curRow += 1;
     } else {
       const top = this.grid.shift() || [];
-      this.scrollback.push(top);
-      if (this.scrollback.length > 500) this.scrollback.shift();
+      this.pendingScrollHtml.push(this._renderCells(top, -1));
+      this.scrollCount += 1;
       this.grid.push([]);
     }
   }
@@ -158,21 +162,42 @@ class SimpleVtScreen {
   _renderCells(line, cursorCol = -1) {
     let out = '';
     const limit = Math.max(line.length, cursorCol >= 0 ? cursorCol + 1 : 0);
+    let runCls = null;
+    let runBuf = '';
+
+    const flushRun = () => {
+      if (!runBuf) return;
+      const safe = escapeHtml(runBuf);
+      out += runCls ? `<span class="${runCls}">${safe}</span>` : safe;
+      runBuf = '';
+      runCls = null;
+    };
+
     for (let c = 0; c < limit; c += 1) {
       const cell = line[c] || { ch: ' ', cls: '' };
-      const safe = escapeHtml(cell.ch);
       if (c === cursorCol) {
-        out += `<span class="term-cursor">${safe}</span>`;
-      } else if (cell.cls) {
-        out += `<span class="${cell.cls}">${safe}</span>`;
+        flushRun();
+        out += `<span class="term-cursor">${escapeHtml(cell.ch)}</span>`;
+      } else if (cell.cls === runCls) {
+        runBuf += cell.ch;
       } else {
-        out += safe;
+        flushRun();
+        runCls = cell.cls;
+        runBuf = cell.ch;
       }
     }
+    flushRun();
     return out;
   }
 
-  toHtml() {
+  consumeScrollHtml() {
+    if (!this.pendingScrollHtml.length) return '';
+    const html = this.pendingScrollHtml.map((l) => `${l}\n`).join('');
+    this.pendingScrollHtml = [];
+    return html;
+  }
+
+  renderScreenHtml() {
     let lastNonEmpty = this.curRow;
     for (let r = this.rows - 1; r > lastNonEmpty; r -= 1) {
       if (this.grid[r].length > 0) {
@@ -181,7 +206,6 @@ class SimpleVtScreen {
       }
     }
     const rowsHtml = [];
-    for (const ln of this.scrollback) rowsHtml.push(this._renderCells(ln));
     for (let r = 0; r <= lastNonEmpty; r += 1) {
       rowsHtml.push(this._renderCells(this.grid[r], r === this.curRow ? this.curCol : -1));
     }
@@ -224,18 +248,37 @@ function openTerminalWindow(sessionId, hostUser) {
 
   let active = true;
   let cursor = 0;
-  let pendingWrite = Promise.resolve();
+  let inputQueue = '';
+  let isSending = false;
+  let rafId = null;
   const vt = new SimpleVtScreen(TERM_ROWS, TERM_COLS);
+
+  const flushInput = async () => {
+    if (isSending || !active || !inputQueue) return;
+    isSending = true;
+    while (active && inputQueue.length > 0) {
+      const batch = inputQueue;
+      inputQueue = '';
+      try {
+        await apiFetch('/api/terminal/input', {
+          method: 'POST',
+          body: { session_id: sessionId, data: batch },
+        });
+      } catch {
+        break;
+      }
+    }
+    isSending = false;
+  };
 
   const sendInput = (text) => {
     if (!active || !text) return;
-    pendingWrite = pendingWrite
-      .then(() => apiFetch('/api/terminal/input', { method: 'POST', body: { session_id: sessionId, data: text } }))
-      .catch(() => {});
+    inputQueue += text;
+    flushInput();
   };
 
   openModal(
-    `${t('term_title')} · ${hostUser}`,
+    t('term_title'),
     `
       <div class="term-toolbar">
         <span class="muted">${escapeHtml(hostUser)}</span>
@@ -244,18 +287,39 @@ function openTerminalWindow(sessionId, hostUser) {
           <button type="button" id="btn-term-disconnect" class="btn btn-sm btn-danger">${escapeHtml(t('term_close'))}</button>
         </div>
       </div>
-      <div id="term-viewport" class="term-viewport" tabindex="0"></div>
+      <div id="term-viewport" class="term-viewport" tabindex="0"><div id="term-scrollback"></div><div id="term-screen"></div></div>
     `,
     (body) => {
       if (dialog) dialog.classList.add('term-dialog');
       const vp = body.querySelector('#term-viewport');
-      const render = () => {
-        vp.innerHTML = vt.toHtml();
+      const sbEl = body.querySelector('#term-scrollback');
+      const scrEl = body.querySelector('#term-screen');
+
+      const paint = () => {
+        rafId = null;
+        if (vt.resetPending) {
+          sbEl.textContent = '';
+          vt.resetPending = false;
+        }
+        const scrollChunk = vt.consumeScrollHtml();
+        if (scrollChunk) {
+          sbEl.insertAdjacentHTML('beforeend', scrollChunk);
+          while (sbEl.childNodes.length > 600) {
+            sbEl.firstChild?.remove();
+          }
+        }
+        scrEl.innerHTML = vt.renderScreenHtml();
         vp.scrollTop = vp.scrollHeight;
       };
-      render();
+
+      const schedulePaint = () => {
+        if (!rafId) rafId = requestAnimationFrame(paint);
+      };
+
+      paint();
       vp.focus();
 
+      vp.addEventListener('click', () => vp.focus());
       vp.addEventListener('keydown', (e) => {
         const seq = keyEventToSeq(e);
         if (seq !== null) {
@@ -274,7 +338,7 @@ function openTerminalWindow(sessionId, hostUser) {
 
       body.querySelector('#btn-term-clear')?.addEventListener('click', () => {
         vt.clear();
-        render();
+        paint();
         sendInput('\x0c');
         vp.focus();
       });
@@ -291,17 +355,17 @@ function openTerminalWindow(sessionId, hostUser) {
             cursor = res.cursor ?? cursor;
             if (res.chunks && res.chunks.length) {
               for (const c of res.chunks) vt.feed(b64ToUtf8(c));
-              render();
+              schedulePaint();
             }
             if (!res.alive) {
               vt.feed(`\r\n[${t('term_closed_notice')}]\r\n`);
-              render();
+              schedulePaint();
               active = false;
               break;
             }
           } catch {
             if (!active) break;
-            await new Promise((r) => setTimeout(r, 600));
+            await new Promise((r) => setTimeout(r, 400));
           }
         }
       };
@@ -310,6 +374,7 @@ function openTerminalWindow(sessionId, hostUser) {
     },
     () => {
       active = false;
+      if (rafId) cancelAnimationFrame(rafId);
       dialog?.classList.remove('term-dialog');
       apiFetch('/api/terminal/close', { method: 'POST', body: { session_id: sessionId } }).catch(() => {});
     }
