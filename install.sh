@@ -172,6 +172,8 @@ if ! "${APP_DIR}/venv/bin/python" -c "import flask, psutil, yaml, jwt, bcrypt, P
 fi
 
 echo "[5/6] Membuat service systemd, Avahi mDNS (${HOST_NAME}.local), & CLI '${APP_NAME}'..."
+systemctl disable --now casalite >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/casalite.service
 if [[ -d /etc/avahi/services ]]; then
   cat >"/etc/avahi/services/${APP_NAME}.service" <<EOF
 <?xml version="1.0" standalone='no'?>
