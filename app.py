@@ -41,16 +41,39 @@ from casabox.config import (
 )
 
 
+def _compute_asset_version() -> str:
+    """Compute a compact cache-busting tag from static JS/CSS mtimes."""
+    static_dir = Path(__file__).resolve().parent / "static"
+    latest = 0
+    for ext in ("*.js", "*.css"):
+        for f in static_dir.rglob(ext):
+            try:
+                latest = max(latest, int(f.stat().st_mtime))
+            except OSError:
+                continue
+    return str(latest or 1)
+
+
 def create_app() -> Flask:
     """Create and configure the NeoSpace Flask application."""
     ensure_directories()
     app = Flask(__name__, static_folder="static", template_folder="templates")
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024 * 1024  # 2 GB max upload
+    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
+    asset_ver = _compute_asset_version()
+
+    @app.after_request
+    def _prevent_stale_ui_cache(resp):
+        p = request.path or ""
+        if p == "/" or p.endswith((".js", ".css", ".html")):
+            resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            resp.headers["Pragma"] = "no-cache"
+        return resp
 
     # ---- Pages & Media ----
     @app.get("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html", asset_ver=asset_ver)
 
     @app.get("/wallpapers/<path:filename>")
     def serve_custom_wallpaper(filename: str):

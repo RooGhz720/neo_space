@@ -97,9 +97,13 @@ def read_soc_temperature() -> float | None:
 
 def _compute_network_rates() -> dict[str, Any]:
     now = time.monotonic()
-    counters = psutil.net_io_counters()
-    sent = float(counters.bytes_sent)
-    recv = float(counters.bytes_recv)
+    try:
+        counters = psutil.net_io_counters()
+        sent = float(counters.bytes_sent) if counters else 0.0
+        recv = float(counters.bytes_recv) if counters else 0.0
+    except Exception:
+        sent = 0.0
+        recv = 0.0
 
     prev_ts = _NET_LOCK_STATE["ts"]
     if prev_ts > 0 and now > prev_ts:
@@ -624,7 +628,13 @@ def get_system_overview() -> dict[str, Any]:
     """Collect lightweight telemetry for the dashboard."""
     cpu_percent = psutil.cpu_percent(interval=0.1)
     mem = psutil.virtual_memory()
-    swap = psutil.swap_memory()
+    try:
+        swap = psutil.swap_memory()
+        swap_total = swap.total
+        swap_used = swap.used
+        swap_percent = round(swap.percent, 1)
+    except Exception:
+        swap_total, swap_used, swap_percent = 0, 0, 0.0
     uptime_seconds = max(0, int(time.time() - psutil.boot_time()))
     disks = list_storage_disks()
 
@@ -649,10 +659,10 @@ def get_system_overview() -> dict[str, Any]:
             "percent": round(mem.percent, 1),
         },
         "swap": {
-            "total": swap.total,
-            "used": swap.used,
-            "percent": round(swap.percent, 1),
-            "active": swap.total > 0,
+            "total": swap_total,
+            "used": swap_used,
+            "percent": swap_percent,
+            "active": swap_total > 0,
         },
         "storage": {
             "total": total_storage,

@@ -161,21 +161,30 @@ def get_allowed_roots() -> list[dict[str, Any]]:
         if os.name != "nt":
             for base in ("/mnt", "/media"):
                 bp = Path(base)
-                if bp.exists() and bp.is_dir():
-                    for child in sorted(bp.iterdir()):
-                        if child.is_dir():
-                            key = str(child.resolve())
-                            if key not in seen:
-                                seen.add(key)
-                                roots.append(
-                                    {
-                                        "id": f"mount-{child.name}",
-                                        "name": child.name,
-                                        "path": key,
-                                        "kind": "external",
-                                        **_safe_usage(child),
-                                    }
-                                )
+                try:
+                    if not bp.exists() or not bp.is_dir():
+                        continue
+                    children = sorted(bp.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    try:
+                        if not child.is_dir():
+                            continue
+                        key = str(child.resolve())
+                    except OSError:
+                        continue
+                    if key not in seen:
+                        seen.add(key)
+                        roots.append(
+                            {
+                                "id": f"mount-{child.name}",
+                                "name": child.name,
+                                "path": key,
+                                "kind": "external",
+                                **_safe_usage(child),
+                            }
+                        )
 
     if not roots:
         DEFAULT_STORAGE_DIR.mkdir(parents=True, exist_ok=True)

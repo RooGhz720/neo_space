@@ -73,10 +73,17 @@ async function checkAuthAndStart() {
     document.getElementById('auth-screen').classList.add('hidden');
     document.getElementById('app-shell').classList.remove('hidden');
     updateDockIdentity();
-
-    await loadSettings(true);
     startClock();
-    await Promise.all([refreshSystemOverview(), refreshWeather(), loadDockerView(), loadSmbView(), checkSystemUpdateSilent()]);
+    renderDashboardApps();
+
+    await Promise.allSettled([
+      loadSettings(true),
+      refreshSystemOverview(),
+      refreshWeather(),
+      loadDockerView(),
+      loadSmbView(),
+      checkSystemUpdateSilent(),
+    ]);
     prefetchFileManager();
 
     if (telemetryTimer) clearInterval(telemetryTimer);
@@ -163,15 +170,13 @@ async function loadSettings(allowBingFetch = false) {
     applyDomTranslations();
   }
 
-  if (state.ui.wallpaper_mode === 'bing') {
-    if (allowBingFetch || !state.activeBingUrl) {
-      await fetchBingWallpaper(allowBingFetch && !state.activeBingUrl);
-    }
-  }
-
   applyUiSettings();
   renderSettingsPanel();
   renderDashboardApps();
+
+  if (state.ui.wallpaper_mode === 'bing' && (allowBingFetch || !state.activeBingUrl)) {
+    fetchBingWallpaper(allowBingFetch && !state.activeBingUrl).then(() => applyUiSettings());
+  }
 }
 
 function getEffectiveWallpaperUrl() {
@@ -197,26 +202,39 @@ function applyUiSettings() {
   document.documentElement.style.setProperty('--wallpaper-dim', `${dim}`);
   document.documentElement.style.setProperty('--card-blur', `${cardBlur}px`);
 
-  document.getElementById('widget-clock').classList.toggle('hidden', ui.show_clock_widget === false);
-  document.getElementById('widget-system').classList.toggle('hidden', ui.show_system_widget === false);
-  document.getElementById('weather-box').classList.toggle('hidden', ui.show_weather === false);
+  document.getElementById('widget-clock')?.classList.toggle('hidden', ui.show_clock_widget === false);
+  document.getElementById('widget-system')?.classList.toggle('hidden', ui.show_system_widget === false);
+  document.getElementById('weather-box')?.classList.toggle('hidden', ui.show_weather === false);
 }
 
 function renderSettingsPanel() {
   const ui = state.ui;
-  document.getElementById('set-language').value = getLang();
-  document.getElementById('set-weather-city').value = ui.weather_city || 'Jakarta';
-  document.getElementById('set-wallpaper-blur').value = ui.wallpaper_blur ?? 0;
-  document.getElementById('val-blur').textContent = ui.wallpaper_blur ?? 0;
-  document.getElementById('set-card-blur').value = ui.card_blur ?? 24;
-  document.getElementById('val-card-blur').textContent = ui.card_blur ?? 24;
-  document.getElementById('set-wallpaper-dim').value = ui.wallpaper_dim ?? 12;
-  document.getElementById('val-dim').textContent = ui.wallpaper_dim ?? 12;
-  document.getElementById('set-show-weather').checked = ui.show_weather !== false;
-  document.getElementById('set-show-clock').checked = ui.show_clock_widget !== false;
-  document.getElementById('set-clock-24h').checked = ui.clock_24h !== false;
-  document.getElementById('set-clock-seconds').checked = Boolean(ui.clock_seconds);
-  document.getElementById('set-show-system').checked = ui.show_system_widget !== false;
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val;
+  };
+  const setText = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  const setChk = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = val;
+  };
+
+  setVal('set-language', getLang());
+  setVal('set-weather-city', ui.weather_city || 'Jakarta');
+  setVal('set-wallpaper-blur', ui.wallpaper_blur ?? 0);
+  setText('val-blur', ui.wallpaper_blur ?? 0);
+  setVal('set-card-blur', ui.card_blur ?? 24);
+  setText('val-card-blur', ui.card_blur ?? 24);
+  setVal('set-wallpaper-dim', ui.wallpaper_dim ?? 12);
+  setText('val-dim', ui.wallpaper_dim ?? 12);
+  setChk('set-show-weather', ui.show_weather !== false);
+  setChk('set-show-clock', ui.show_clock_widget !== false);
+  setChk('set-clock-24h', ui.clock_24h !== false);
+  setChk('set-clock-seconds', Boolean(ui.clock_seconds));
+  setChk('set-show-system', ui.show_system_widget !== false);
 
   const isBing = ui.wallpaper_mode === 'bing';
   const bingThumb = `

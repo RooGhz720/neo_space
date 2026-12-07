@@ -34,6 +34,11 @@ class NeoSpaceTestCase(unittest.TestCase):
             self.assertEqual(res.status_code, 200)
 
     def test_01_auth_setup_and_login_flow(self) -> None:
+        idx_res = self.client.get("/")
+        self.assertEqual(idx_res.status_code, 200)
+        self.assertIn("no-store", idx_res.headers.get("Cache-Control", ""))
+        self.assertIn("/static/js/app.js?v=", idx_res.get_data(as_text=True))
+
         res = self.client.get("/api/system/overview")
         self.assertEqual(res.status_code, 401)
 
