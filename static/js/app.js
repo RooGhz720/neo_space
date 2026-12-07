@@ -81,10 +81,9 @@ async function checkAuthAndStart() {
       refreshSystemOverview(),
       refreshWeather(),
       loadDockerView(),
-      loadSmbView(),
       checkSystemUpdateSilent(),
     ]);
-    prefetchFileManager();
+    setTimeout(() => prefetchFileManager(), 120);
 
     if (telemetryTimer) clearInterval(telemetryTimer);
     telemetryTimer = setInterval(() => {
@@ -192,7 +191,17 @@ function applyUiSettings() {
   const nextUrl = getEffectiveWallpaperUrl();
   if (nextUrl && state.renderedWallpaperUrl !== nextUrl) {
     state.renderedWallpaperUrl = nextUrl;
-    wallBg.style.backgroundImage = `url("${nextUrl}")`;
+    if (nextUrl.startsWith('http')) {
+      const pre = new Image();
+      pre.onload = () => {
+        if (state.renderedWallpaperUrl === nextUrl) {
+          wallBg.style.backgroundImage = `url("${nextUrl}")`;
+        }
+      };
+      pre.src = nextUrl;
+    } else {
+      wallBg.style.backgroundImage = `url("${nextUrl}")`;
+    }
   }
 
   const blur = Number(ui.wallpaper_blur ?? 0);
@@ -422,6 +431,7 @@ function openStorageManagerModal(initialTab = 'storage') {
           const res = await apiFetch('/api/storage/overview');
           const disks = res.disks || [];
           const drives = res.drives || [];
+          const autoMountUsb = Boolean(res.auto_mount_usb ?? state.ui?.auto_mount_usb);
 
           const formatFormHtml = formatTarget
             ? `
@@ -527,6 +537,10 @@ function openStorageManagerModal(initialTab = 'storage') {
                 <button type="button" class="subtab ${activeTab === 'storage' ? 'active' : ''}" data-sm-tab="storage">${escapeHtml(t('storage_tab_storage'))}</button>
                 <button type="button" class="subtab ${activeTab === 'drive' ? 'active' : ''}" data-sm-tab="drive">${escapeHtml(t('storage_tab_drive'))}</button>
               </div>
+              <label class="sm-automount-toggle">
+                <span>${escapeHtml(t('storage_auto_mount_usb'))}</span>
+                <input id="sm-auto-mount-usb" type="checkbox" ${autoMountUsb ? 'checked' : ''} />
+              </label>
             </div>
             ${formatFormHtml}
             <div class="sm-list">${activeTab === 'storage' ? storageCardsHtml : driveCardsHtml}</div>
@@ -537,6 +551,19 @@ function openStorageManagerModal(initialTab = 'storage') {
               activeTab = tabBtn.dataset.smTab;
               renderManager();
             });
+          });
+
+          root.querySelector('#sm-auto-mount-usb')?.addEventListener('change', async (e) => {
+            const enabled = Boolean(e.target.checked);
+            try {
+              const upd = await apiFetch('/api/settings', { method: 'PUT', body: { auto_mount_usb: enabled } });
+              state.ui = upd.ui || state.ui;
+              toast(t('toast_saved'));
+              await refreshSystemOverview();
+              renderManager();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
           });
 
           root.querySelectorAll('[data-sm-mount]').forEach((btn) => {

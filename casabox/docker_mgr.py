@@ -76,14 +76,26 @@ def _docker_api(
         conn.close()
 
 
+_COMPOSE_CACHE: dict[str, Any] = {"ts": 0.0, "prefix": None, "checked": False}
+
+
 def _compose_cmd_prefix() -> list[str] | None:
+    import time
+
+    now = time.monotonic()
+    if _COMPOSE_CACHE["checked"] and (now - float(_COMPOSE_CACHE["ts"])) < 60.0:
+        return _COMPOSE_CACHE["prefix"]
+    prefix: list[str] | None = None
     if shutil.which("docker"):
         res = subprocess.run(["docker", "compose", "version"], capture_output=True, text=True, check=False)
         if res.returncode == 0:
-            return ["docker", "compose"]
-    if shutil.which("docker-compose"):
-        return ["docker-compose"]
-    return None
+            prefix = ["docker", "compose"]
+    if prefix is None and shutil.which("docker-compose"):
+        prefix = ["docker-compose"]
+    _COMPOSE_CACHE["ts"] = now
+    _COMPOSE_CACHE["prefix"] = prefix
+    _COMPOSE_CACHE["checked"] = True
+    return prefix
 
 
 def get_docker_status() -> dict[str, Any]:

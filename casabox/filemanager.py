@@ -51,18 +51,60 @@ MAX_TEXT_EDIT_BYTES = 2 * 1024 * 1024
 USER_SUBFOLDERS = ("Documents", "Downloads", "Gallery", "Media")
 
 
+def _get_unmounted_autofs_paths() -> set[str]:
+    """Return unmounted autofs/x-systemd.automount paths from /proc/mounts without triggering stat()."""
+    if os.name == "nt":
+        return set()
+    proc_mounts = Path("/proc/mounts")
+    if not proc_mounts.is_file():
+        return set()
+    autofs_pts: set[str] = set()
+    real_pts: set[str] = set()
+    try:
+        for line in proc_mounts.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            mp = parts[1].replace("\\040", " ")
+            fstype = parts[2].lower()
+            if fstype == "autofs":
+                autofs_pts.add(os.path.abspath(mp))
+            else:
+                real_pts.add(os.path.abspath(mp))
+    except OSError:
+        return set()
+    return autofs_pts - real_pts
+
+
+def _is_blocked_by_autofs(path_str: str, autofs_pts: set[str]) -> bool:
+    if not autofs_pts:
+        return False
+    ap = os.path.abspath(path_str).rstrip("\\/") or os.path.abspath(path_str)
+    for mp in autofs_pts:
+        amp = os.path.abspath(mp).rstrip("\\/") or os.path.abspath(mp)
+        if ap == amp or ap.startswith(amp + os.sep):
+            return True
+    return False
+
+
 def ensure_user_folders() -> list[dict[str, Any]]:
     """Ensure safe default user folders exist inside DEFAULT_STORAGE_DIR and return them."""
     DEFAULT_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
     root_resolved = DEFAULT_STORAGE_DIR.resolve()
+    strict_roots = (
+        os.environ.get("NEOSPACE_STRICT_ROOTS") == "1"
+        or os.environ.get("CASALITE_STRICT_ROOTS") == "1"
+    )
+    os_root_path = "/" if (os.name != "nt" and not strict_roots) else str(root_resolved)
     shared_usage = _safe_usage(root_resolved)
+    root_usage = _safe_usage(Path(os_root_path)) if os_root_path != str(root_resolved) else shared_usage
     folders: list[dict[str, Any]] = [
         {
             "id": "user-root",
             "key": "root",
             "name": "Root",
-            "path": str(root_resolved),
-            **shared_usage,
+            "path": os_root_path,
+            **root_usage,
         }
     ]
     for sub in USER_SUBFOLDERS:
@@ -85,6 +127,7 @@ def get_allowed_roots() -> list[dict[str, Any]]:
     cfg = load_config()
     roots: list[dict[str, Any]] = []
     seen: set[str] = set()
+    autofs_pts = _get_unmounted_autofs_paths()
     strict_roots = (
         os.environ.get("NEOSPACE_STRICT_ROOTS") == "1"
         or os.environ.get("CASALITE_STRICT_ROOTS") == "1"
@@ -98,7 +141,10 @@ def get_allowed_roots() -> list[dict[str, Any]]:
                 roots.append({**uf, "kind": "user"})
 
     for item in cfg.get("storage_roots", []):
-        p = Path(item["path"]).resolve()
+        raw_p = str(item.get("path") or "").strip()
+        if not raw_p or _is_blocked_by_autofs(raw_p, autofs_pts):
+            continue
+        p = Path(raw_p).resolve()
         if not p.exists() and str(p) == str(DEFAULT_STORAGE_DIR):
             p.mkdir(parents=True, exist_ok=True)
         if p.exists() and p.is_dir():
@@ -117,11 +163,14 @@ def get_allowed_roots() -> list[dict[str, Any]]:
                 )
 
     if not strict_roots:
-        # Include ONLY external/detachable/USB drives in detachable storage list
+        # Include ONLY real mounted external/detachable/USB drives (never unmounted autofs stubs)
         for disk in list_storage_disks():
             if disk.get("kind") != "external":
                 continue
-            mp = Path(disk["mountpoint"]).resolve()
+            mp_str = str(disk.get("mountpoint") or "")
+            if not mp_str or _is_blocked_by_autofs(mp_str, autofs_pts):
+                continue
+            mp = Path(mp_str).resolve()
             if mp.exists() and mp.is_dir():
                 key = str(mp)
                 if key not in seen:
@@ -142,7 +191,7 @@ def get_allowed_roots() -> list[dict[str, Any]]:
         # Include cloud Rclone mount paths if configured
         for cloud in cfg.get("cloud_remotes", []):
             mp_str = (cloud.get("mount_path") or "").strip()
-            if mp_str:
+            if mp_str and not _is_blocked_by_autofs(mp_str, autofs_pts):
                 mp = Path(mp_str).resolve()
                 if mp.exists() and mp.is_dir():
                     key = str(mp)
@@ -155,34 +204,6 @@ def get_allowed_roots() -> list[dict[str, Any]]:
                                 "path": key,
                                 "kind": "cloud",
                                 **_safe_usage(mp),
-                            }
-                        )
-
-        if os.name != "nt":
-            for base in ("/mnt", "/media"):
-                bp = Path(base)
-                try:
-                    if not bp.exists() or not bp.is_dir():
-                        continue
-                    children = sorted(bp.iterdir())
-                except OSError:
-                    continue
-                for child in children:
-                    try:
-                        if not child.is_dir():
-                            continue
-                        key = str(child.resolve())
-                    except OSError:
-                        continue
-                    if key not in seen:
-                        seen.add(key)
-                        roots.append(
-                            {
-                                "id": f"mount-{child.name}",
-                                "name": child.name,
-                                "path": key,
-                                "kind": "external",
-                                **_safe_usage(child),
                             }
                         )
 
@@ -240,6 +261,10 @@ def resolve_safe_path_with_roots(target_path: str | None) -> tuple[Path, list[di
 
     if not target_path:
         return root_paths[0], roots
+
+    autofs_pts = _get_unmounted_autofs_paths()
+    if _is_blocked_by_autofs(target_path, autofs_pts):
+        raise FileNotFoundError("Perangkat penyimpanan tidak terhubung.")
 
     candidate = Path(target_path).expanduser().resolve()
     for root in root_paths:
@@ -335,14 +360,14 @@ def list_directory(target_path: str | None) -> dict[str, Any]:
     if not resolved.exists() or not resolved.is_dir():
         raise FileNotFoundError("Direktori tidak ditemukan.")
 
-    # Prefer the shallowest matching root (so Documents inside Root yields Root > Documents)
+    # Prefer the deepest (most specific) matching root so Documents shows Documents and / shows Root
     matched_root = None
     best_depth = None
     for root in roots:
         rp = Path(root["path"]).resolve()
         if resolved == rp or rp in resolved.parents:
             depth = len(rp.parts)
-            if best_depth is None or depth < best_depth:
+            if best_depth is None or depth > best_depth:
                 best_depth = depth
                 matched_root = root
 
@@ -357,9 +382,12 @@ def list_directory(target_path: str | None) -> dict[str, Any]:
             acc = acc / part
             breadcrumbs.append({"name": part, "path": str(acc)})
 
+    autofs_pts = _get_unmounted_autofs_paths()
     items: list[dict[str, Any]] = []
     with os.scandir(resolved) as it:
         for dirent in it:
+            if _is_blocked_by_autofs(dirent.path, autofs_pts):
+                continue
             items.append(_dirent_metadata(dirent))
 
     items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
@@ -378,9 +406,12 @@ def search_files(base_path: str | None, query: str, limit: int = 150) -> list[di
     if not q:
         return []
     root = resolve_safe_path(base_path)
+    autofs_pts = _get_unmounted_autofs_paths()
     results: list[dict[str, Any]] = []
     for current_dir, dirnames, filenames in os.walk(root):
-        dirnames.sort()
+        dirnames[:] = [
+            d for d in sorted(dirnames) if not _is_blocked_by_autofs(os.path.join(current_dir, d), autofs_pts)
+        ]
         for name in dirnames + sorted(filenames):
             if q in name.lower():
                 results.append(_entry_metadata(Path(current_dir) / name))

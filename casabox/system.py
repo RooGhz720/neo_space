@@ -8,6 +8,7 @@ import platform
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -26,12 +27,23 @@ _NET_LOCK_STATE: dict[str, float] = {
 
 _LSBLK_CACHE: dict[str, Any] = {"ts": 0.0, "devices": []}
 _LSBLK_CACHE_TTL = 2.0
+_EJECTED_DEVICES: set[str] = set()
+_AUTOMOUNT_STARTED = False
 
 _WEATHER_CACHE: dict[str, Any] = {
     "ts": 0.0,
     "city": "",
     "data": None,
 }
+_BING_CACHE: dict[str, Any] = {
+    "ts": 0.0,
+    "images": [],
+    "bag": [],
+    "last_url": "",
+    "expanding": False,
+}
+_BING_LOCK = threading.RLock()
+_CPU_CACHE: dict[str, Any] = {"ts": 0.0, "pct": 0.0}
 
 _WMO_CODE_MAP = {
     0: ("Cerah", "☀️"),
@@ -353,6 +365,14 @@ def unmount_partition(mountpoint: str) -> dict[str, Any]:
     if not (mp_str.startswith("/media/") or mp_str.startswith("/mnt/")):
         raise PermissionError("Hanya perangkat eksternal di /media atau /mnt yang boleh dilepas.")
 
+    # Track device so Auto Mount USB will not immediately remount an intentionally ejected drive
+    try:
+        for dev_node in list_physical_drives():
+            if dev_node.get("mountpoint") == mp_str and dev_node.get("device"):
+                _EJECTED_DEVICES.add(dev_node["device"])
+    except Exception:
+        pass
+
     subprocess.run(["sync"], capture_output=True, check=False)
     res = subprocess.run(["umount", mp_str], capture_output=True, text=True, check=False)
     if res.returncode != 0:
@@ -368,11 +388,61 @@ def unmount_partition(mountpoint: str) -> dict[str, Any]:
     return {"mountpoint": mp_str, "unmounted": True}
 
 
+def auto_mount_usb_partitions() -> list[dict[str, Any]]:
+    """Mount any newly attached unmounted USB/removable partitions unless explicitly ejected."""
+    if os.name == "nt":
+        return []
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        return []
+
+    unmounted = list_unmounted_partitions()
+    # Prune ejected tracker once a device is physically unplugged
+    all_dev_paths = {d["device"] for d in list_physical_drives()}
+    _EJECTED_DEVICES.intersection_update(all_dev_paths)
+
+    mounted_now: list[dict[str, Any]] = []
+    for part in unmounted:
+        dev = part.get("device", "")
+        if not dev or dev in _EJECTED_DEVICES:
+            continue
+        if part.get("tran") != "usb" and part.get("fstype", "").lower() not in {"exfat", "vfat", "msdos", "fat16", "fat32", "ntfs", "ntfs3"}:
+            continue
+        try:
+            mounted_now.append(mount_partition(dev))
+        except Exception:
+            continue
+    return mounted_now
+
+
+def start_usb_automount_worker() -> None:
+    """Start lightweight background watcher that auto-mounts USB drives when enabled in settings."""
+    global _AUTOMOUNT_STARTED
+    if _AUTOMOUNT_STARTED or os.name == "nt":
+        return
+    if os.environ.get("NEOSPACE_STRICT_ROOTS") == "1":
+        return
+    _AUTOMOUNT_STARTED = True
+
+    def _loop() -> None:
+        from .config import load_config
+
+        while True:
+            try:
+                cfg = load_config()
+                if cfg.get("ui", {}).get("auto_mount_usb"):
+                    auto_mount_usb_partitions()
+            except Exception:
+                pass
+            time.sleep(3.0)
+
+    threading.Thread(target=_loop, daemon=True).start()
+
+
 def list_storage_disks() -> list[dict[str, Any]]:
     """Return mounted filesystems classified as internal or external attachment."""
     disks: list[dict[str, Any]] = []
     seen_mounts: set[str] = set()
-    ignored_fs = {"squashfs", "tmpfs", "devtmpfs", "overlay", "proc", "sysfs", "cgroup2"}
+    ignored_fs = {"autofs", "squashfs", "tmpfs", "devtmpfs", "overlay", "proc", "sysfs", "cgroup2"}
     lsblk_meta = _lsblk_mount_metadata()
 
     for part in psutil.disk_partitions(all=False):
@@ -624,9 +694,19 @@ def get_weather_info(city: str = "Jakarta", lat: float = -6.2088, lon: float = 1
         }
 
 
+def _read_cpu_percent_fast() -> float:
+    now = time.monotonic()
+    if (now - float(_CPU_CACHE["ts"])) < 0.8:
+        return float(_CPU_CACHE["pct"])
+    pct = psutil.cpu_percent(interval=None)
+    _CPU_CACHE["ts"] = now
+    _CPU_CACHE["pct"] = pct
+    return pct
+
+
 def get_system_overview() -> dict[str, Any]:
-    """Collect lightweight telemetry for the dashboard."""
-    cpu_percent = psutil.cpu_percent(interval=0.1)
+    """Collect lightweight telemetry for the dashboard without blocking sleep."""
+    cpu_percent = _read_cpu_percent_fast()
     mem = psutil.virtual_memory()
     try:
         swap = psutil.swap_memory()
@@ -675,29 +755,119 @@ def get_system_overview() -> dict[str, Any]:
     }
 
 
-def get_bing_wallpaper(pick_index: int | None = None) -> dict[str, Any]:
-    """Fetch a Bing daily wallpaper from the last 8 days, with offline fallback."""
+def _fetch_bing_market(mkt: str, idx: int) -> list[dict[str, str]]:
+    api_url = f"https://www.bing.com/HPImageArchive.aspx?format=js&idx={idx}&n=8&mkt={mkt}"
+    req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=2.5) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    out: list[dict[str, str]] = []
+    for im in data.get("images") or []:
+        rel = im.get("url", "")
+        if not rel:
+            continue
+        full_url = f"https://www.bing.com{rel}" if rel.startswith("/") else rel
+        base = im.get("urlbase") or rel.split("&")[0]
+        out.append(
+            {
+                "base": base,
+                "url": full_url,
+                "title": im.get("title") or im.get("copyright") or "Bing Wallpaper",
+            }
+        )
+    return out
+
+
+def _expand_bing_pool_async() -> None:
+    import concurrent.futures
     import random
 
-    idx = pick_index if pick_index is not None else random.randint(0, 7)
-    idx = max(0, min(7, int(idx)))
+    markets = ["en-GB", "de-DE", "fr-FR", "ja-JP", "zh-CN", "en-CA", "es-ES", "it-IT", "pt-BR", "en-IN", "en-US"]
+    tasks = [(mkt, idx) for mkt in markets for idx in (0, 8)]
     try:
-        api_url = f"https://www.bing.com/HPImageArchive.aspx?format=js&idx={idx}&n=1&mkt=en-US"
-        req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=3.0) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        images = data.get("images") or []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_fetch_bing_market, mkt, idx) for mkt, idx in tasks]
+            for fut in concurrent.futures.as_completed(futs, timeout=8.0):
+                try:
+                    batch = fut.result()
+                except Exception:
+                    continue
+                if not batch:
+                    continue
+                with _BING_LOCK:
+                    existing = {im["base"]: im for im in _BING_CACHE["images"]}
+                    added = []
+                    for item in batch:
+                        if item["base"] not in existing:
+                            existing[item["base"]] = item
+                            added.append(item)
+                    if added:
+                        _BING_CACHE["images"] = list(existing.values())
+                        _BING_CACHE["ts"] = time.monotonic()
+                        bag_bases = {im["base"] for im in _BING_CACHE["bag"]}
+                        new_items = [im for im in added if im["base"] not in bag_bases and im["url"] != _BING_CACHE["last_url"]]
+                        random.shuffle(new_items)
+                        _BING_CACHE["bag"].extend(new_items)
+    except Exception:
+        pass
+    finally:
+        with _BING_LOCK:
+            _BING_CACHE["expanding"] = False
+
+
+def get_bing_wallpaper(pick_index: int | None = None) -> dict[str, Any]:
+    """Return a non-repeating Bing daily wallpaper from a 100+ multi-market shuffle bag."""
+    import random
+
+    now = time.monotonic()
+    with _BING_LOCK:
+        stale = (now - float(_BING_CACHE["ts"])) > 21600  # 6 hours
+        need_seed = not _BING_CACHE["images"] or stale
+
+    if need_seed:
+        # Fast initial seed from en-US idx=0 (8 images) so first response is fast; background thread expands to 100+
+        seeded: dict[str, dict[str, str]] = {}
+        try:
+            for item in _fetch_bing_market("en-US", 0):
+                seeded.setdefault(item["base"], item)
+        except Exception:
+            pass
+        with _BING_LOCK:
+            if seeded:
+                _BING_CACHE["images"] = list(seeded.values())
+                _BING_CACHE["ts"] = now
+                fresh_bag = list(_BING_CACHE["images"])
+                random.shuffle(fresh_bag)
+                _BING_CACHE["bag"] = fresh_bag
+            if not _BING_CACHE["expanding"]:
+                _BING_CACHE["expanding"] = True
+                threading.Thread(target=_expand_bing_pool_async, daemon=True).start()
+
+    with _BING_LOCK:
+        images = list(_BING_CACHE["images"])
         if images:
-            rel = images[0].get("url", "")
-            full_url = f"https://www.bing.com{rel}" if rel.startswith("/") else rel
+            if pick_index is not None:
+                idx = max(0, min(len(images) - 1, int(pick_index)))
+                chosen = images[idx]
+            else:
+                if not _BING_CACHE["bag"]:
+                    refill = list(images)
+                    random.shuffle(refill)
+                    if len(refill) > 1 and refill[0]["url"] == _BING_CACHE["last_url"]:
+                        refill.append(refill.pop(0))
+                    _BING_CACHE["bag"] = refill
+                chosen = _BING_CACHE["bag"].pop(0)
+                if chosen["url"] == _BING_CACHE["last_url"] and _BING_CACHE["bag"]:
+                    _BING_CACHE["bag"].append(chosen)
+                    chosen = _BING_CACHE["bag"].pop(0)
+            _BING_CACHE["last_url"] = chosen["url"]
             return {
                 "ok": True,
                 "source": "bing",
-                "url": full_url,
-                "title": images[0].get("title") or images[0].get("copyright") or "Bing Wallpaper",
+                "url": chosen["url"],
+                "title": chosen["title"],
+                "pool_size": len(images),
             }
-    except Exception:
-        pass
+
     return {
         "ok": True,
         "source": "builtin",

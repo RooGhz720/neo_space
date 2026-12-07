@@ -29,6 +29,8 @@ const fmState = {
   lastItemsSig: '',
 };
 
+const SVG_HDD_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="17" x2="16" y2="17"/><circle cx="15" cy="7" r="1"/></svg>`;
+
 function renderItemVisual(item) {
   if (item.is_dir) {
     return `<svg class="zfile-folder-svg" viewBox="0 0 64 52"><path d="M6 6h20l5 6h27a4 4 0 0 1 4 4v28a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4z"/></svg>`;
@@ -373,7 +375,7 @@ function renderSidebar() {
       .map((r) => {
         const active =
           fmState.mode === 'files' &&
-          (fmState.currentPath === r.path || fmState.currentPath.startsWith(r.path))
+          (fmState.currentPath === r.path || fmState.currentPath.startsWith(r.path.replace(/\/$/, '') + '/'))
             ? 'active'
             : '';
         const capSub = r.total ? ` (${formatBytes(r.free)})` : '';
@@ -381,7 +383,7 @@ function renderSidebar() {
         return `
           <div class="zfiles-storage-row">
             <button class="zfiles-nav-item ${active}" data-root-path="${escapeHtml(r.path)}" title="${escapeHtml(r.path)}${r.fstype ? ' · ' + escapeHtml(String(r.fstype).toUpperCase()) : ''}">
-              <span class="zfiles-nav-ico">🔌</span>
+              <span class="zfiles-nav-ico">${SVG_HDD_ICON}</span>
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.name)}${capSub}</span>
             </button>
             ${canEject ? `<button class="zfiles-mini-action" data-eject-path="${escapeHtml(r.path)}" title="${escapeHtml(t('fm_eject'))}">⏏</button>` : ''}
@@ -395,7 +397,7 @@ function renderSidebar() {
         return `
           <div class="zfiles-storage-row">
             <button class="zfiles-nav-item" data-mount-dev="${escapeHtml(u.device)}" title="${escapeHtml(u.device)} · ${escapeHtml(fsTag)} (${formatBytes(u.size)})">
-              <span class="zfiles-nav-ico">💾</span>
+              <span class="zfiles-nav-ico">${SVG_HDD_ICON}</span>
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(u.name)} (${escapeHtml(fsTag)})</span>
             </button>
             <button class="zfiles-mount-pill" data-mount-dev="${escapeHtml(u.device)}">${escapeHtml(t('fm_mount'))}</button>

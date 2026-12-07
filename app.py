@@ -57,6 +57,7 @@ def _compute_asset_version() -> str:
 def create_app() -> Flask:
     """Create and configure the NeoSpace Flask application."""
     ensure_directories()
+    system.start_usb_automount_worker()
     app = Flask(__name__, static_folder="static", template_folder="templates")
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024 * 1024  # 2 GB max upload
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
@@ -230,7 +231,6 @@ def create_app() -> Flask:
                 "ok": True,
                 "ui": cfg.get("ui", {}),
                 "wallpapers": BUILTIN_WALLPAPERS + custom_walls,
-                "storage_roots": filemanager.get_allowed_roots(),
             }
         )
 
@@ -245,6 +245,7 @@ def create_app() -> Flask:
             "wallpaper_blur",
             "wallpaper_dim",
             "card_blur",
+            "auto_mount_usb",
             "clock_24h",
             "clock_seconds",
             "show_clock_widget",
@@ -262,6 +263,11 @@ def create_app() -> Flask:
                     ui[k] = data[k]
 
         updated = update_config(_mutate)
+        if data.get("auto_mount_usb") is True:
+            try:
+                system.auto_mount_usb_partitions()
+            except Exception:
+                pass
         return jsonify({"ok": True, "ui": updated["ui"]})
 
     @app.get("/api/wallpapers/bing")
@@ -372,12 +378,14 @@ def create_app() -> Flask:
     @app.get("/api/storage/overview")
     @auth.require_auth
     def api_storage_overview():
+        cfg = load_config()
         return jsonify(
             {
                 "ok": True,
                 "disks": system.list_storage_disks(),
                 "unmounted_disks": system.list_unmounted_partitions(),
                 "drives": system.list_physical_drives(),
+                "auto_mount_usb": bool(cfg.get("ui", {}).get("auto_mount_usb", False)),
             }
         )
 

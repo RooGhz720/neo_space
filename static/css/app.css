@@ -870,7 +870,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
   background: #ffffff; border-color: #93c5fd; color: #1d4ed8;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
 }
-.zfiles-nav-ico { font-size: 1rem; flex-shrink: 0; }
+.zfiles-nav-ico { font-size: 1rem; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; }
 .zfiles-muted-empty { font-size: 0.76rem; color: #94a3b8; padding: 2px 10px; }
 .zfiles-storage-row { display: flex; align-items: center; gap: 4px; }
 .zfiles-storage-row .zfiles-nav-item { flex: 1; min-width: 0; }
@@ -1185,6 +1185,12 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent-blue); }
 
 /* Storage Manager Modal */
 .sm-tabs-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sm-automount-toggle {
+  display: inline-flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 500;
+  color: var(--text-main); cursor: pointer; padding: 5px 10px; border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08); border: 1px solid var(--glass-border);
+}
+.sm-automount-toggle input[type="checkbox"] { width: 16px; height: 16px; accent-color: #2563eb; cursor: pointer; }
 .sm-list { display: flex; flex-direction: column; gap: 10px; }
 .sm-card {
   padding: 13px 15px; border-radius: 12px; background: rgba(255, 255, 255, 0.06);

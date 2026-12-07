@@ -277,12 +277,20 @@ def apply_samba_config(shares: list[dict[str, Any]]) -> dict[str, Any]:
             raise RuntimeError(f"Konfigurasi Samba tidak valid: {check.stderr.strip()}")
 
     if shutil.which("systemctl"):
-        subprocess.run(["systemctl", "enable", "smbd", "nmbd"], capture_output=True, check=False)
-        res = subprocess.run(["systemctl", "restart", "smbd", "nmbd"], capture_output=True, text=True, check=False)
-        if res.returncode != 0:
-            res = subprocess.run(["systemctl", "reload-or-restart", "smbd"], capture_output=True, text=True, check=False)
+        active_res = subprocess.run(["systemctl", "is-active", "--quiet", "smbd"], capture_output=True, check=False)
+        if active_res.returncode == 0:
+            res = subprocess.run(["systemctl", "reload", "smbd"], capture_output=True, text=True, check=False)
+            if res.returncode != 0 and shutil.which("smbcontrol"):
+                res = subprocess.run(["smbcontrol", "all", "reload-config"], capture_output=True, text=True, check=False)
             if res.returncode != 0:
-                raise RuntimeError(f"Gagal me-reload smbd: {res.stderr.strip()}")
+                res = subprocess.run(["systemctl", "restart", "smbd", "nmbd"], capture_output=True, text=True, check=False)
+                if res.returncode != 0:
+                    raise RuntimeError(f"Gagal me-reload smbd: {res.stderr.strip()}")
+        else:
+            subprocess.run(["systemctl", "enable", "--now", "smbd", "nmbd"], capture_output=True, check=False)
+            res = subprocess.run(["systemctl", "restart", "smbd", "nmbd"], capture_output=True, text=True, check=False)
+            if res.returncode != 0:
+                raise RuntimeError(f"Gagal menjalankan smbd: {res.stderr.strip()}")
 
     return {"applied": True, "preview_only": False, "message": "Konfigurasi Samba diterapkan.", "config": rendered}
 

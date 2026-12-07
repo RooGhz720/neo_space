@@ -65,6 +65,7 @@ class NeoSpaceTestCase(unittest.TestCase):
         sto_data = sto_res.get_json()
         self.assertIn("disks", sto_data)
         self.assertIn("drives", sto_data)
+        self.assertIn("auto_mount_usb", sto_data)
 
         bad_fmt = self.client.post("/api/storage/format", json={"device": "/dev/sda1", "fstype": "btrfs"})
         self.assertEqual(bad_fmt.status_code, 400)
@@ -122,6 +123,11 @@ class NeoSpaceTestCase(unittest.TestCase):
         self.assertEqual(bing.status_code, 200)
         self.assertTrue(bing.get_json()["ok"])
 
+        bing2 = self.client.get("/api/wallpapers/bing")
+        self.assertEqual(bing2.status_code, 200)
+        if bing.get_json().get("pool_size", 0) > 1:
+            self.assertNotEqual(bing.get_json()["url"], bing2.get_json()["url"])
+
         upd = self.client.put(
             "/api/settings",
             json={"weather_city": "Bandung", "language": "en", "wallpaper_blur": 4, "card_blur": 16, "wallpaper_dim": 20},
@@ -140,6 +146,11 @@ class NeoSpaceTestCase(unittest.TestCase):
     def test_03_file_manager_operations_and_security(self) -> None:
         self._ensure_authenticated()
         root_path = str(config.DEFAULT_STORAGE_DIR)
+
+        from casabox import filemanager as fm_mod
+
+        self.assertTrue(fm_mod._is_blocked_by_autofs("/mnt/NAS", {"/mnt/NAS", "/mnt/UTAMA"}))
+        self.assertFalse(fm_mod._is_blocked_by_autofs("/mnt", {"/mnt/NAS"}))
 
         roots_res = self.client.get("/api/files/roots")
         self.assertEqual(roots_res.status_code, 200)
